@@ -3,14 +3,14 @@
 
 #include "stm32h7xx.h"
 
-/* Placeholder mapping: change only this block after checking board routing. */
-#define DEBUG_LINK_USART                 USART3
-#define DEBUG_LINK_USART_CLK_ENABLE()    __HAL_RCC_USART3_CLK_ENABLE()
-#define DEBUG_LINK_GPIO_PORT             GPIOD
-#define DEBUG_LINK_GPIO_CLK_ENABLE()     __HAL_RCC_GPIOD_CLK_ENABLE()
-#define DEBUG_LINK_TX_PIN                GPIO_PIN_8
-#define DEBUG_LINK_RX_PIN                GPIO_PIN_9
-#define DEBUG_LINK_GPIO_AF               GPIO_AF7_USART3
+/* Dedicated USB-TTL mapping: USART6, PC6 TX / PC7 RX. */
+#define DEBUG_LINK_USART                 USART6
+#define DEBUG_LINK_USART_CLK_ENABLE()    __HAL_RCC_USART6_CLK_ENABLE()
+#define DEBUG_LINK_GPIO_PORT             GPIOC
+#define DEBUG_LINK_GPIO_CLK_ENABLE()     __HAL_RCC_GPIOC_CLK_ENABLE()
+#define DEBUG_LINK_TX_PIN                GPIO_PIN_6
+#define DEBUG_LINK_RX_PIN                GPIO_PIN_7
+#define DEBUG_LINK_GPIO_AF               GPIO_AF7_USART6
 #define DEBUG_LINK_BAUDRATE              115200U
 
 typedef enum
