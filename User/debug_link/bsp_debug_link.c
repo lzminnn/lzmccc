@@ -14,6 +14,7 @@ static uint8_t rx_length;
 static char tx_buffer[DEBUG_LINK_TX_SIZE];
 static volatile uint16_t tx_length;
 static volatile uint16_t tx_index;
+static uint8_t debug_link_ready;
 static void DebugLink_ParseLine(void)
 {
     char *end;
@@ -65,6 +66,12 @@ static void DebugLink_BuildTelemetry(void)
 void DebugLink_Init(void)
 {
     GPIO_InitTypeDef gpio = {0};
+    RCC_PeriphCLKInitTypeDef periph_clock = {0};
+
+    periph_clock.PeriphClockSelection = DEBUG_LINK_RCC_PERIPHCLK;
+    periph_clock.Usart234578ClockSelection = DEBUG_LINK_RCC_CLOCK_SOURCE;
+    if (HAL_RCCEx_PeriphCLKConfig(&periph_clock) != HAL_OK) return;
+
     DEBUG_LINK_GPIO_CLK_ENABLE();
     DEBUG_LINK_USART_CLK_ENABLE();
     gpio.Pin = DEBUG_LINK_TX_PIN | DEBUG_LINK_RX_PIN;
@@ -83,12 +90,15 @@ void DebugLink_Init(void)
     debug_link_uart.Init.OverSampling = UART_OVERSAMPLING_16;
     debug_link_uart.Init.OneBitSampling = UART_ONEBIT_SAMPLING_DISABLED;
     debug_link_uart.AdvancedInit.AdvFeatureInit = UART_ADVFEATURE_NO_INIT;
-    (void)HAL_UART_Init(&debug_link_uart);
+    if (HAL_UART_Init(&debug_link_uart) != HAL_OK) return;
+
+    debug_link_ready = 1U;
 }
 
 void DebugLink_Process(void)
 {
     uint8_t byte;
+    if (debug_link_ready == 0U) return;
     if (__HAL_UART_GET_FLAG(&debug_link_uart, UART_FLAG_ORE) != RESET)
     {
         __HAL_UART_CLEAR_OREFLAG(&debug_link_uart);
@@ -112,5 +122,6 @@ void DebugLink_Process(void)
 
 void DebugLink_RequestTelemetry(void)
 {
+    if (debug_link_ready == 0U) return;
     DebugLink_BuildTelemetry();
 }

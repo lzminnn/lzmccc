@@ -12,7 +12,7 @@ This workspace cannot run Keil/ARMCC itself; the successful local Keil build is 
 - That TIM6 adapter is the sole compiled caller of `CAN_Send_TorqueControl_Ext`.
 - `User/control/bsp_control_limits.h` fixes the admitted target at 12 N and the raw-force latch at 13 N.
 - Direct torque modes are refused by the control module.
-- USART6 data is non-blocking and does not share the HMI UART or SD-card path.
+- USART2 data is non-blocking and does not share the HMI UART or SD-card path.
 
 ## Hardware gate
 

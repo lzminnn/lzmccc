@@ -6,8 +6,8 @@ The configurable mapping is in `User/debug_link/bsp_debug_link.h`.
 
 | Board signal | Default MCU pin | USB-TTL connection |
 | --- | --- | --- |
-| USART6 TX | PC6 | Adapter RX |
-| USART6 RX | PC7 | Adapter TX |
+| USART2 TX | PD5 | Adapter RX |
+| USART2 RX | PD6 | Adapter TX |
 | GND | Board GND | Adapter GND |
 
 Use a **3.3 V TTL** adapter. Do not connect the adapter 5 V/VCC pin to the board. Change the macro block only after confirming that both selected pins are free and support the selected UART alternate function.
