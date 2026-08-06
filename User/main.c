@@ -434,35 +434,25 @@ int main(void)
 //                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
 						} else if (parse_res.cmd_type == 0x15){	                                  //Kd
                 // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
 							  /* Parameter is intentionally not exposed in the approved PI interface. */
 							  target_state = HANDLE_STATE_RELEASED;
             } else if (parse_res.cmd_type == 0x16) {	                                  //差值上限
                 // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
 							  /* Parameter is intentionally not exposed in the approved PI interface. */
 							  target_state = HANDLE_STATE_RELEASED;
 //                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
             } else if (parse_res.cmd_type == 0x17) {	                                  //差值下限
                 // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
 							  /* Parameter is intentionally not exposed in the approved PI interface. */
 							  target_state = HANDLE_STATE_RELEASED;
 //                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
 						}else if (parse_res.cmd_type == 0x22) {	                                  //积分占比
                 // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
 							  /* Parameter is intentionally not exposed in the approved PI interface. */
 							  target_state = HANDLE_STATE_RELEASED;
 //                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
             }else if (parse_res.cmd_type == 0x23) {	                                  //转速补偿
                 // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
 							  /* Parameter is intentionally not exposed in the approved PI interface. */
 							  target_state = HANDLE_STATE_RELEASED;
 //                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
