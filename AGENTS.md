@@ -4,7 +4,7 @@
 
 Before modifying PID, motor commands, CAN torque output, output limits, ramp limits, stop handling, or fault handling, read `docs/agents/control-safety.md`. This project drives a connected physical motor: preserve the control safety envelope and every existing protection path.
 
-Until the user explicitly authorizes otherwise, every motor-control path must remain at or below the 15 N force authorization recorded in `docs/agents/control-safety.md`.
+The active limits in that document and `User/control/bsp_control_limits.h` govern the firmware. Original-firmware limits are regression ceilings, not permission to relax the active protections.
 
 ### Issue tracker
 

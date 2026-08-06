@@ -2,9 +2,6 @@
 #include "./control/bsp_control_limits.h"
 #include "./pid/bsp_pid.h"
 
-#define CONTROL_OUTPUT_LIMIT       (300.0f)
-#define CONTROL_OUTPUT_STEP        (10.0f)
-
 typedef enum
 {
     CONTROL_REQUEST_NONE,
