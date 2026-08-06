@@ -1,0 +1,16 @@
+# Keil build products and per-user IDE state
+Output/
+Listing/
+*.axf
+*.hex
+*.bin
+*.map
+*.o
+*.d
+*.crf
+*.dep
+*.build_log.htm
+*.uvguix.*
+
+# Local task scratch space
+.scratch/

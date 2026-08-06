@@ -1,0 +1,38 @@
+#ifndef __BSP_DEBUG_LINK_H
+#define __BSP_DEBUG_LINK_H
+
+#include "stm32h7xx.h"
+
+/* Placeholder mapping: change only this block after checking board routing. */
+#define DEBUG_LINK_USART                 USART3
+#define DEBUG_LINK_USART_CLK_ENABLE()    __HAL_RCC_USART3_CLK_ENABLE()
+#define DEBUG_LINK_GPIO_PORT             GPIOD
+#define DEBUG_LINK_GPIO_CLK_ENABLE()     __HAL_RCC_GPIOD_CLK_ENABLE()
+#define DEBUG_LINK_TX_PIN                GPIO_PIN_8
+#define DEBUG_LINK_RX_PIN                GPIO_PIN_9
+#define DEBUG_LINK_GPIO_AF               GPIO_AF7_USART3
+#define DEBUG_LINK_BAUDRATE              115200U
+
+typedef enum
+{
+    DEBUG_LINK_CMD_NONE = 0,
+    DEBUG_LINK_CMD_STOP,
+    DEBUG_LINK_CMD_PID1,
+    DEBUG_LINK_CMD_PID2,
+    DEBUG_LINK_CMD_TARGET,
+    DEBUG_LINK_CMD_KP,
+    DEBUG_LINK_CMD_KI,
+    DEBUG_LINK_CMD_PT
+} DebugLinkCommandType;
+
+typedef struct
+{
+    DebugLinkCommandType type;
+    float value;
+} DebugLinkCommand;
+
+void DebugLink_Init(void);
+void DebugLink_Process(void);
+uint8_t DebugLink_TakeCommand(DebugLinkCommand *command);
+
+#endif
