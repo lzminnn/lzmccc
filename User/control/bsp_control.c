@@ -218,7 +218,8 @@ int16_t Control_Tick(uint16_t adc_raw, uint32_t time_ms)
     {
         /* Direct torque is intentionally unavailable under the 15 N authorization. */
         state.mode = MODE_STOP;
-        state.target_n = 0.0f;
+        /* Keep an admitted target while stopped so TARGET followed by MODE is deterministic.
+           STOP itself still clears the target in Control_ApplyRequest(). */
         command = 0.0f;
         previous_output = 0.0f;
         Control_ResetPid();
