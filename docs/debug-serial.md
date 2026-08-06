@@ -1,0 +1,41 @@
+# Dedicated debug serial link
+
+## Default placeholder wiring
+
+The configurable mapping is in `User/debug_link/bsp_debug_link.h`.
+
+| Board signal | Default MCU pin | USB-TTL connection |
+| --- | --- | --- |
+| USART3 TX | PD8 | Adapter RX |
+| USART3 RX | PD9 | Adapter TX |
+| GND | Board GND | Adapter GND |
+
+Use a **3.3 V TTL** adapter. Do not connect the adapter 5 V/VCC pin to the board. Change the macro block only after confirming that both selected pins are free and support the selected UART alternate function.
+
+## Settings and telemetry
+
+- 115200 baud, 8 data bits, no parity, 1 stop bit.
+- The firmware emits best-effort CSV at 10 Hz. A busy transmitter drops a frame rather than delaying control or SD-card logging.
+- Format: `TLM,time_ms,mode,target_N,actual_N,adc_raw,output,error,integral,pi_feedback,fault`.
+
+## Command protocol
+
+Send one uppercase ASCII command followed by CR or LF. There is no command to emit raw torque/CAN values or to clear a fault.
+
+| Command | Effect |
+| --- | --- |
+| `STAT?` | Request an immediate telemetry frame if the transmitter is idle. |
+| `TARGET 0..12` | Set the admitted target only; does **not** start the motor. |
+| `MODE PID1` / `MODE PID2` | Start the selected PI mode using the previously admitted target. |
+| `STOP` | Queue the dominant zero-output stop request. |
+| `KP 0..20`, `KI 0..20`, `PT 0..20` | Queue one PI parameter update. |
+
+The control loop applies requests at its next 20 ms tick. A queued `STOP` cannot be superseded before that tick. A raw measured tension of 13 N or more latches an immediate stop; only the existing local recovery procedure/restart may clear it.
+
+## First-use sequence
+
+1. Keep the motor mechanically safe and verify the force sensor reports a plausible unloaded value.
+2. Connect only TX/RX/GND and verify `TLM` frames before sending commands.
+3. Send `TARGET 0`, then `MODE PID1`, and verify output remains zero.
+4. Raise the target gradually from a low value while watching `actual_N` and `fault`.
+5. Use `STOP` before disconnecting or changing wiring.

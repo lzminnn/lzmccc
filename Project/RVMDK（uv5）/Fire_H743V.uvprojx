@@ -1005,14 +1005,24 @@
               <FilePath>..\..\User\key\bsp_key.c</FilePath>
             </File>
             <File>
-              <FileName>bsp_basic_tim.c</FileName>
+              <FileName>bsp_basic_tim_safe.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\User\tim\bsp_basic_tim.c</FilePath>
+              <FilePath>..\..\User\tim\bsp_basic_tim_safe.c</FilePath>
             </File>
             <File>
               <FileName>bsp_pid.c</FileName>
               <FileType>1</FileType>
               <FilePath>..\..\User\pid\bsp_pid.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_control.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\control\bsp_control.c</FilePath>
+            </File>
+            <File>
+              <FileName>bsp_periodic_work.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\..\User\scheduler\bsp_periodic_work.c</FilePath>
             </File>
             <File>
               <FileName>bsp_SysTick.c</FileName>

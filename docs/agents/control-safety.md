@@ -19,6 +19,8 @@ Until the user explicitly grants a later authorization, no control path may comm
 
 The planned dedicated UART may provide telemetry and a narrowly allowlisted command protocol after the user confirms its exact behavior. Commands must use the same global force authorization, output limits, rate limits, stop handling, and fault protections as local controls. It must not provide a bypass, raw CAN torque command, or a way to clear a safety fault without a separately approved recovery procedure.
 
+All local and debug command sources must submit requests through the control safety module. They may not write CAN output or clear its fault latch directly.
+
 ## Before modifying control code
 
 Review the active control path in `User/tim/bsp_basic_tim.c`, `User/pid/bsp_pid.c`, and `User/can/bsp_can.c`. Confirm that the resulting path still reaches the existing limits, fault latch, and zero-output stop behavior.

@@ -33,6 +33,6 @@ typedef struct
 
 void DebugLink_Init(void);
 void DebugLink_Process(void);
-uint8_t DebugLink_TakeCommand(DebugLinkCommand *command);
+void DebugLink_RequestTelemetry(void);
 
 #endif

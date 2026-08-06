@@ -1,13 +1,12 @@
 #include "./debug_link/bsp_debug_link.h"
-#include "./pid/bsp_pid.h"
-#include "main.h"
+#include "./control/bsp_control.h"
+#include "./control/bsp_control_limits.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #define DEBUG_LINK_LINE_SIZE       64U
 #define DEBUG_LINK_TX_SIZE         192U
-#define DEBUG_LINK_TELEMETRY_MS    100U
 
 static UART_HandleTypeDef debug_link_uart;
 static char rx_line[DEBUG_LINK_LINE_SIZE];
@@ -15,59 +14,47 @@ static uint8_t rx_length;
 static char tx_buffer[DEBUG_LINK_TX_SIZE];
 static volatile uint16_t tx_length;
 static volatile uint16_t tx_index;
-static uint32_t last_telemetry_ms;
-static DebugLinkCommand pending_command;
-static volatile uint8_t pending_command_valid;
-
-static void DebugLink_QueueCommand(DebugLinkCommandType type, float value)
-{
-    if (pending_command_valid == 0U)
-    {
-        pending_command.type = type;
-        pending_command.value = value;
-        pending_command_valid = 1U;
-    }
-}
-
 static void DebugLink_ParseLine(void)
 {
     char *end;
     float value;
 
-    if (strcmp(rx_line, "STAT?") == 0) last_telemetry_ms = 0U;
-    else if (strcmp(rx_line, "STOP") == 0) DebugLink_QueueCommand(DEBUG_LINK_CMD_STOP, 0.0f);
-    else if (strcmp(rx_line, "MODE PID1") == 0) DebugLink_QueueCommand(DEBUG_LINK_CMD_PID1, 0.0f);
-    else if (strcmp(rx_line, "MODE PID2") == 0) DebugLink_QueueCommand(DEBUG_LINK_CMD_PID2, 0.0f);
+    if (strcmp(rx_line, "STAT?") == 0) DebugLink_RequestTelemetry();
+    else if (strcmp(rx_line, "STOP") == 0) Control_RequestStop();
+    else if (strcmp(rx_line, "MODE PID1") == 0) Control_RequestMode(MODE_PID1);
+    else if (strcmp(rx_line, "MODE PID2") == 0) Control_RequestMode(MODE_PID2);
     else if (strncmp(rx_line, "TARGET ", 7U) == 0)
     {
         value = strtof(&rx_line[7], &end);
-        if ((*end == '\0') && (value >= 0.0f) && (value <= CONTROL_TARGET_LIMIT_N)) DebugLink_QueueCommand(DEBUG_LINK_CMD_TARGET, value);
+        if ((*end == '\0') && (value >= 0.0f) && (value <= CONTROL_TARGET_LIMIT_N)) Control_RequestTarget(value);
     }
     else if (strncmp(rx_line, "KP ", 3U) == 0)
     {
         value = strtof(&rx_line[3], &end);
-        if ((*end == '\0') && (value >= 0.0f) && (value <= 20.0f)) DebugLink_QueueCommand(DEBUG_LINK_CMD_KP, value);
+        if ((*end == '\0') && (value >= 0.0f) && (value <= 20.0f)) Control_RequestGain(CONTROL_GAIN_KP, value);
     }
     else if (strncmp(rx_line, "KI ", 3U) == 0)
     {
         value = strtof(&rx_line[3], &end);
-        if ((*end == '\0') && (value >= 0.0f) && (value <= 20.0f)) DebugLink_QueueCommand(DEBUG_LINK_CMD_KI, value);
+        if ((*end == '\0') && (value >= 0.0f) && (value <= 20.0f)) Control_RequestGain(CONTROL_GAIN_KI, value);
     }
     else if (strncmp(rx_line, "PT ", 3U) == 0)
     {
         value = strtof(&rx_line[3], &end);
-        if ((*end == '\0') && (value >= 0.0f) && (value <= 20.0f)) DebugLink_QueueCommand(DEBUG_LINK_CMD_PT, value);
+        if ((*end == '\0') && (value >= 0.0f) && (value <= 20.0f)) Control_RequestGain(CONTROL_GAIN_PT, value);
     }
 }
 
 static void DebugLink_BuildTelemetry(void)
 {
     int length;
+    ControlSnapshot snapshot;
     if (tx_index != tx_length) return;
-    length = snprintf(tx_buffer, sizeof(tx_buffer), "TLM,%lu,%u,%.2f,%.2f,%u,%d,%.3f,%.3f,%.3f,%u\r\n",
-        (unsigned long)log_time_ms, (unsigned int)control_mode, target_pull, actual_pull,
-        (unsigned int)Control_GetLatestAdc(), (int)send_value, pid.err, pid.integral_term,
-        pid.PI_term, (unsigned int)Control_IsTensionFaultLatched());
+    Control_GetSnapshot(&snapshot);
+    length = sprintf(tx_buffer, "TLM,%lu,%u,%.2f,%.2f,%u,%d,%.3f,%.3f,%.3f,%u\r\n",
+        (unsigned long)snapshot.time_ms, (unsigned int)snapshot.mode, snapshot.target_n, snapshot.actual_n,
+        (unsigned int)snapshot.adc_raw, (int)snapshot.output, snapshot.pid_error,
+        snapshot.pid_integral, snapshot.pid_feedback, (unsigned int)snapshot.fault_latched);
     if ((length > 0) && ((uint16_t)length < sizeof(tx_buffer)))
     {
         tx_length = (uint16_t)length;
@@ -102,6 +89,10 @@ void DebugLink_Init(void)
 void DebugLink_Process(void)
 {
     uint8_t byte;
+    if (__HAL_UART_GET_FLAG(&debug_link_uart, UART_FLAG_ORE) != RESET)
+    {
+        __HAL_UART_CLEAR_OREFLAG(&debug_link_uart);
+    }
     while (__HAL_UART_GET_FLAG(&debug_link_uart, UART_FLAG_RXNE) != RESET)
     {
         byte = (uint8_t)(DEBUG_LINK_USART->RDR & 0xFFU);
@@ -115,19 +106,11 @@ void DebugLink_Process(void)
             else rx_length = 0U;
         }
     }
-    if ((log_time_ms - last_telemetry_ms) >= DEBUG_LINK_TELEMETRY_MS)
-    {
-        last_telemetry_ms = log_time_ms;
-        DebugLink_BuildTelemetry();
-    }
     if ((tx_index < tx_length) && (__HAL_UART_GET_FLAG(&debug_link_uart, UART_FLAG_TXE) != RESET))
         DEBUG_LINK_USART->TDR = (uint8_t)tx_buffer[tx_index++];
 }
 
-uint8_t DebugLink_TakeCommand(DebugLinkCommand *command)
+void DebugLink_RequestTelemetry(void)
 {
-    if (pending_command_valid == 0U) return 0U;
-    *command = pending_command;
-    pending_command_valid = 0U;
-    return 1U;
+    DebugLink_BuildTelemetry();
 }
