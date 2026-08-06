@@ -8,7 +8,7 @@ clear; clc;
 %% 1. Source data and current firmware constants
 dataFile = 'C:\Users\15851\Documents\MATLAB\process date\20260806C-2.xlsx';
 outputFile = fullfile(fileparts(fileparts(mfilename('fullpath'))), ...
-    'Output', '20260806C-2_current_pi_replay.png');
+    'Output', '20260806C-2_pid_offline_comparison.png');
 
 Ts = 0.02;                 % TIM6 / PID period, seconds
 Kp = 1.0; Ki = 4.0; Pt = 5.0;
@@ -16,6 +16,9 @@ targetLimitN = 12.0;       % CONTROL_TARGET_LIMIT_N
 tensionTripN = 13.0;      % CONTROL_TENSION_TRIP_N
 outputLimit = 300.0;      % CONTROL_OUTPUT_LIMIT
 outputStep = 10.0;        % CONTROL_OUTPUT_STEP per 20 ms
+diagnosticOutputLimit = 200.0;
+% The diagnostic limit is for an offline mathematical trace only.  It is not
+% a firmware setting and this branch must never be copied to a control path.
 
 if ~isfile(dataFile)
     error('Data file not found: %s', dataFile);
@@ -46,6 +49,7 @@ timePlot = [];
 targetPlot = [];
 actualPlot = [];
 outputPlot = [];
+diagnosticOutputPlot = [];
 faultPlot = [];
 loggedOutputPlot = [];
 plotOffset = 0;
@@ -61,6 +65,7 @@ for segmentIndex = 1:numel(segmentStart)
     actual = interp1(localTime, actualLog(idx), controlTime, 'linear', 'extrap');
 
     output = zeros(size(controlTime));
+    diagnosticOutput = zeros(size(controlTime));
     fault = false(size(controlTime));
 
     % The file begins while the old test is already running, so initialise
@@ -70,9 +75,43 @@ for segmentIndex = 1:numel(segmentStart)
     previousPi = raw(idx(1), 7);
     faultLatched = false;
 
+    diagnosticIntegralState = loggedIntegralTerm(idx(1)) / Ki;
+    diagnosticPreviousOutput = loggedOutput(idx(1));
+    diagnosticPreviousPi = raw(idx(1), 7);
+
     for k = 1:numel(controlTime)
         reference = target(k);
         feedback = actual(k);
+
+        % OFFLINE DIAGNOSTIC ONLY: this mathematical trace intentionally does
+        % not apply the firmware target/fault latch, but retains PI arithmetic,
+        % non-negative output, 10-unit rate limiting, and a 200-unit cap.
+        % It is solely for comparing historical 15/20 N data; it is not a
+        % permitted command and is never made available to firmware.
+        if reference <= 0
+            diagnosticOutput(k) = 0;
+            diagnosticIntegralState = 0;
+            diagnosticPreviousOutput = 0;
+            diagnosticPreviousPi = 0;
+        else
+            diagnosticErrorN = min(max(reference - feedback, -20), 50);
+            diagnosticFeedbackLimit = max(10 * reference, 30);
+            diagnosticAllowIntegral = ~((diagnosticPreviousPi >= diagnosticFeedbackLimit && diagnosticErrorN > 0) || ...
+                (diagnosticPreviousPi <= -diagnosticFeedbackLimit && diagnosticErrorN < 0));
+            if diagnosticAllowIntegral
+                diagnosticIntegralState = diagnosticIntegralState + Ts * diagnosticErrorN;
+            end
+            diagnosticIntegralState = min(max(diagnosticIntegralState, -10 * reference), 10 * reference);
+            diagnosticPTerm = min(max(Kp * diagnosticErrorN, -5 * reference), 5 * reference);
+            diagnosticITerm = min(max(Ki * diagnosticIntegralState, -30 * reference), 30 * reference);
+            diagnosticPiTerm = min(max(diagnosticPTerm + diagnosticITerm, -diagnosticFeedbackLimit), diagnosticFeedbackLimit);
+            diagnosticPreviousPi = diagnosticPiTerm;
+            diagnosticRawCommand = min(max(Pt * reference + diagnosticPiTerm, 0), 30 * reference);
+            diagnosticRawCommand = min(max(diagnosticRawCommand, 0), diagnosticOutputLimit);
+            diagnosticOutput(k) = min(max(diagnosticRawCommand, diagnosticPreviousOutput - outputStep), ...
+                diagnosticPreviousOutput + outputStep);
+            diagnosticPreviousOutput = diagnosticOutput(k);
+        end
 
         % Firmware-faithful protection path.  A violation latches STOP and
         % forces output to zero immediately; the latch persists in the segment.
@@ -120,6 +159,7 @@ for segmentIndex = 1:numel(segmentStart)
     targetPlot = [targetPlot; target]; %#ok<AGROW>
     actualPlot = [actualPlot; actual]; %#ok<AGROW>
     outputPlot = [outputPlot; output]; %#ok<AGROW>
+    diagnosticOutputPlot = [diagnosticOutputPlot; diagnosticOutput]; %#ok<AGROW>
     faultPlot = [faultPlot; fault]; %#ok<AGROW>
     loggedOutputPlot = [loggedOutputPlot; ...
         interp1(localTime, loggedOutput(idx), controlTime, 'previous', 'extrap')]; %#ok<AGROW>
@@ -139,6 +179,7 @@ if ~isempty(firstFault)
     fprintf('First firmware-faithful fault at %.2f s (target %.2f N, actual %.2f N).\n', ...
         timePlot(firstFault), targetPlot(firstFault), actualPlot(firstFault));
 end
+fprintf('Offline diagnostic maximum (200-unit cap): %.2f output units.\n', max(diagnosticOutputPlot));
 
 %% 5. Plot target/actual force and output replay
 figure('Position', [100, 100, 1150, 760], 'Color', 'w');
@@ -157,6 +198,8 @@ hLoggedOutput = plot(timePlot, loggedOutputPlot, 'Color', [0.55 0.55 0.55], ...
     'LineWidth', 1.0, 'DisplayName', 'Recorded legacy output');
 hReplay = plot(timePlot, outputPlot, 'g-', 'LineWidth', 1.5, ...
     'DisplayName', 'Current firmware-faithful replay');
+hDiagnostic = plot(timePlot, diagnosticOutputPlot, '-', 'Color', [0.93 0.49 0.19], ...
+    'LineWidth', 1.3, 'DisplayName', 'Offline diagnostic PI only (200 cap; non-deployable)');
 if any(faultPlot)
     area(timePlot, outputLimit * double(faultPlot), 'FaceColor', [1 0.85 0.85], ...
         'FaceAlpha', 0.35, 'EdgeColor', 'none', 'HandleVisibility', 'off');
@@ -166,10 +209,13 @@ else
     hFault = gobjects(0);
 end
 hOutputLimit = yline(outputLimit, 'k:', 'LineWidth', 1.0, 'DisplayName', '300 output cap');
-title('Current PI output replay (historical feedback; no hardware command)');
+hDiagnosticLimit = yline(diagnosticOutputLimit, '--', 'Color', [0.93 0.49 0.19], ...
+    'LineWidth', 1.0, 'DisplayName', 'Diagnostic 200 cap');
+title('Offline PI comparison (historical feedback; no hardware command)');
 xlabel('Continuous recording time (s)'); ylabel('CAN torque command units');
 ylim([-10, outputLimit + 20]);
-legend([hLoggedOutput hReplay hFault hOutputLimit], 'Location', 'best'); grid on; grid minor; hold off;
+legend([hLoggedOutput hReplay hDiagnostic hFault hOutputLimit hDiagnosticLimit], ...
+    'Location', 'best'); grid on; grid minor; hold off;
 
 exportgraphics(gcf, outputFile, 'Resolution', 300);
 fprintf('Saved figure: %s\n', outputFile);
