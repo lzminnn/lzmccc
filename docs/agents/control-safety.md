@@ -17,13 +17,13 @@ The original firmware baseline is commit `7f071c4`. Its hard limits are a regres
 
 | Protection | Original baseline | Active compiled firmware | Governing rule |
 | --- | --- | --- | --- |
-| Admitted force target | 0 to 25 N | 0 to 12 N | Active 12 N limit |
-| Raw-force fault latch | at or above 100 N | at or above 13 N | Active 13 N latch, then zero output |
+| Admitted force target | 0 to 25 N | 0 to <25 N | Explicit user-authorized target admission; 25 N itself is rejected |
+| Raw-force fault latch | at or above 100 N | at or above 100 N | Explicit user-authorized threshold; then zero output |
 | Final PID command | 0 to 300 | 0 to 300 | Same 300 cap |
 | Command rate | 10 output units per 20 ms | 10 output units per 20 ms | Same ramp limit |
-| Direct torque modes | Rate-limited but no unified fixed final cap | Refused and fault-latched | Active refusal; do not restore the baseline path |
+| Direct torque modes | Rate-limited but no unified fixed final cap | 0 to 150, rate-limited | Explicit user-authorized mode; command remains inside the control module |
 
-`User/control/bsp_control_limits.h` is the single code-level record of these values. `bsp_control.c` applies every accepted source through the same target validation, raw-force latch, final output cap, rate limiter, STOP zeroing, and latched-fault behavior. The original direct-output implementation is not a complete safety boundary and must not be reintroduced as one.
+`User/control/bsp_control_limits.h` is the single code-level record of these values. `bsp_control.c` applies every accepted source through the same target/command validation, raw-force latch, final output cap, rate limiter, STOP zeroing, and latched-fault behavior. Direct torque is accepted only through this module and is capped at 150.
 
 ## Debug serial command policy
 

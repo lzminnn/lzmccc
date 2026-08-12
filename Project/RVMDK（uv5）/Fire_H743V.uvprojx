@@ -1030,9 +1030,9 @@
               <FilePath>..\..\User\systick\bsp_SysTick.c</FilePath>
             </File>
             <File>
-              <FileName>bsp_screen.c</FileName>
+              <FileName>bsp_screen_safe.c</FileName>
               <FileType>1</FileType>
-              <FilePath>..\..\User\screen\bsp_screen.c</FilePath>
+              <FilePath>..\..\User\screen\bsp_screen_safe.c</FilePath>
             </File>
             <File>
               <FileName>fatfs_sd_sdio.c</FileName>

@@ -30,7 +30,10 @@
 ;   <o> Stack Size (in Bytes) <0x0-0xFFFFFFFF:8>
 ; </h>
 
-Stack_Size      EQU     0x00000400
+; The RBF/fuzzy control, FatFs, display queue, and nested interrupts exceed
+; the original 1 KiB stack.  The overflow corrupted FatFs' disk driver table
+; and caused a precise BusFault.  Reserve 16 KiB from AXI SRAM instead.
+Stack_Size      EQU     0x00004000
 
                 AREA    STACK, NOINIT, READWRITE, ALIGN=3
 Stack_Mem       SPACE   Stack_Size

@@ -65,6 +65,7 @@ static float Control_LimitRate(float current, float target)
 static void Control_ResetPid(void)
 {
     pid_step = 0U;
+    PID_ResetAdaptiveState();
     pid.sum_03e = 0.0f;
     pid.err = 0.0f;
     pid.prev_err = 0.0f;
@@ -104,8 +105,18 @@ static void Control_ApplyRequest(void)
     }
     else if (request.type == CONTROL_REQUEST_PROFILE)
     {
-        if ((request.value < 0.0f) || (request.value > CONTROL_TARGET_LIMIT_N) ||
-            (request.mode == MODE_DIRECT1) || (request.mode == MODE_DIRECT2))
+        if ((request.mode == MODE_DIRECT1) || (request.mode == MODE_DIRECT2))
+        {
+            if ((request.value < 0.0f) || (request.value > CONTROL_DIRECT_OUTPUT_LIMIT))
+                state.fault_latched = 1U;
+            else
+            {
+                state.mode = request.mode;
+                direct_torque_output = (int16_t)request.value;
+                Control_ResetPid();
+            }
+        }
+        else if ((request.value < 0.0f) || (request.value >= CONTROL_TARGET_LIMIT_N))
         {
             state.fault_latched = 1U;
         }
@@ -118,7 +129,7 @@ static void Control_ApplyRequest(void)
     }
     else if (request.type == CONTROL_REQUEST_TARGET)
     {
-        if ((request.value < 0.0f) || (request.value > CONTROL_TARGET_LIMIT_N))
+        if ((request.value < 0.0f) || (request.value >= CONTROL_TARGET_LIMIT_N))
             state.fault_latched = 1U;
         else
             state.target_n = request.value;
@@ -157,7 +168,10 @@ void Control_RequestProfile(WorkMode mode, float target_n)
 
 void Control_RequestMode(WorkMode mode)
 {
-    Control_RequestProfile(mode, state.target_n);
+    float value = state.target_n;
+    if ((mode == MODE_DIRECT1) || (mode == MODE_DIRECT2))
+        value = (float)direct_torque_output;
+    Control_RequestProfile(mode, value);
 }
 
 void Control_RequestTarget(float target_n)
@@ -167,6 +181,17 @@ void Control_RequestTarget(float target_n)
 }
 
 void Control_RequestStop(void)
+{
+    /* The legacy handle adapter sets control_mode before calling this seam. */
+    if ((control_mode == MODE_DIRECT1) || (control_mode == MODE_DIRECT2))
+    {
+        Control_RequestProfile(control_mode, (float)direct_torque_output);
+        return;
+    }
+    Control_RequestEmergencyStop();
+}
+
+void Control_RequestEmergencyStop(void)
 {
     ControlRequest request = { CONTROL_REQUEST_STOP, MODE_STOP, CONTROL_GAIN_KP, 0.0f };
     Control_Queue(request);
@@ -190,7 +215,7 @@ int16_t Control_Tick(uint16_t adc_raw, uint32_t time_ms)
     Control_ApplyRequest();
 
     if ((raw_pull >= CONTROL_TENSION_TRIP_N) ||
-        (state.target_n < 0.0f) || (state.target_n > CONTROL_TARGET_LIMIT_N))
+        (state.target_n < 0.0f) || (state.target_n >= CONTROL_TARGET_LIMIT_N))
     {
         state.fault_latched = 1U;
     }
@@ -199,6 +224,7 @@ int16_t Control_Tick(uint16_t adc_raw, uint32_t time_ms)
     {
         state.mode = MODE_STOP;
         state.target_n = 0.0f;
+        direct_torque_output = 0;
         command = 0.0f;
         previous_output = 0.0f;
         Control_ResetPid();
@@ -211,14 +237,26 @@ int16_t Control_Tick(uint16_t adc_raw, uint32_t time_ms)
         command = Control_LimitRate(previous_output, command);
         previous_output = command;
     }
+    else if ((state.mode == MODE_DIRECT1) || (state.mode == MODE_DIRECT2))
+    {
+        float direct_command = (float)direct_torque_output;
+        Control_ResetPid();
+        if (direct_command > CONTROL_DIRECT_OUTPUT_LIMIT)
+            direct_command = CONTROL_DIRECT_OUTPUT_LIMIT;
+        if (direct_command < 0.0f)
+            direct_command = 0.0f;
+        command = Control_LimitRate(previous_output, direct_command);
+        previous_output = command;
+    }
     else
     {
-        /* Direct torque is intentionally unavailable under the 15 N authorization. */
+        /* STOP is the only non-output mode; all direct commands are bounded above. */
         state.mode = MODE_STOP;
         /* Keep an admitted target while stopped so TARGET followed by MODE is deterministic.
            STOP itself still clears the target in Control_ApplyRequest(). */
         command = 0.0f;
         previous_output = 0.0f;
+        direct_torque_output = 0;
         Control_ResetPid();
     }
 
@@ -231,7 +269,6 @@ int16_t Control_Tick(uint16_t adc_raw, uint32_t time_ms)
     actual_pull = state.actual_n;
     actual_pull_std = state.actual_n;
     send_value = state.output;
-    direct_torque_output = 0;
     return state.output;
 }
 

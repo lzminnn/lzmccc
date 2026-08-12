@@ -41,6 +41,7 @@ typedef struct
 extern _pid pid;
 
 void PID_param_init(void);
+void PID_ResetAdaptiveState(void);
 float PID_realize(float target_val, float actual_val);
 
 #endif

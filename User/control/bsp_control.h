@@ -30,6 +30,7 @@ void Control_RequestProfile(WorkMode mode, float target_n);
 void Control_RequestMode(WorkMode mode);
 void Control_RequestTarget(float target_n);
 void Control_RequestStop(void);
+void Control_RequestEmergencyStop(void);
 void Control_RequestGain(ControlGain gain, float value);
 int16_t Control_Tick(uint16_t adc_raw, uint32_t time_ms);
 void Control_GetSnapshot(ControlSnapshot *snapshot);

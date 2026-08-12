@@ -21,13 +21,13 @@ static void DebugLink_ParseLine(void)
     float value;
 
     if (strcmp(rx_line, "STAT?") == 0) DebugLink_RequestTelemetry();
-    else if (strcmp(rx_line, "STOP") == 0) Control_RequestStop();
+    else if (strcmp(rx_line, "STOP") == 0) Control_RequestEmergencyStop();
     else if (strcmp(rx_line, "MODE PID1") == 0) Control_RequestMode(MODE_PID1);
     else if (strcmp(rx_line, "MODE PID2") == 0) Control_RequestMode(MODE_PID2);
     else if (strncmp(rx_line, "TARGET ", 7U) == 0)
     {
         value = strtof(&rx_line[7], &end);
-        if ((*end == '\0') && (value >= 0.0f) && (value <= CONTROL_TARGET_LIMIT_N)) Control_RequestTarget(value);
+        if ((*end == '\0') && (value >= 0.0f) && (value < CONTROL_TARGET_LIMIT_N)) Control_RequestTarget(value);
     }
     else if (strncmp(rx_line, "KP ", 3U) == 0)
     {

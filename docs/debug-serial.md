@@ -25,12 +25,12 @@ Send one uppercase ASCII command followed by CR or LF. There is no command to em
 | Command | Effect |
 | --- | --- |
 | `STAT?` | Request an immediate telemetry frame if the transmitter is idle. |
-| `TARGET 0..12` | Set the admitted target only; does **not** start the motor. |
+| `TARGET 0 <= target < 25` | Set the admitted target only; does **not** start the motor. |
 | `MODE PID1` / `MODE PID2` | Start the selected PI mode using the previously admitted target. |
 | `STOP` | Queue the dominant zero-output stop request. |
 | `KP 0..20`, `KI 0..20`, `PT 0..20` | Queue one PI parameter update. |
 
-The control loop applies requests at its next 20 ms tick. A queued `STOP` cannot be superseded before that tick. A raw measured tension of 13 N or more latches an immediate stop; only the existing local recovery procedure/restart may clear it.
+The control loop applies requests at its next 20 ms tick. A queued `STOP` cannot be superseded before that tick. A raw measured tension of 100 N or more latches an immediate stop; only the existing local recovery procedure/restart may clear it.
 
 ## First-use sequence
 
