@@ -47,7 +47,7 @@ static void ADC_GPIO_Mode_Config(void)
 	
   /* H743XIH6的ADC3_CH1使用的是PC3_C引脚，与PC3是不同的引脚，通过一个模拟开关连接，使用时需要切换 */
   /* PC3_C ------> ADC3_INP1  */
-//  HAL_SYSCFG_AnalogSwitchConfig(SYSCFG_SWITCH_PC3, SYSCFG_SWITCH_PC3_OPEN);
+    HAL_SYSCFG_AnalogSwitchConfig(SYSCFG_SWITCH_PC3, SYSCFG_SWITCH_PC3_OPEN);
 }
 
 /**
