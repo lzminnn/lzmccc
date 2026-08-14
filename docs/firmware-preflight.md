@@ -11,7 +11,7 @@ This workspace cannot run Keil/ARMCC itself; the successful local Keil build is 
 - The Keil project compiles `User/tim/bsp_basic_tim_safe.c`, not the legacy timer implementation.
 - That TIM6 adapter is the sole compiled caller of `CAN_Send_TorqueControl_Ext`.
 - `User/control/bsp_control_limits.h` fixes the admitted target below 25 N and the raw-force latch at 100 N.
-- This build uses `Kp=1.10`, `Ki=4.00`, `Kd=2.10`, `Pt=0` as the RBF/variable-universe fuzzy PID baseline at the firmware's 20 ms sample period. RBF-scheduled fuzzy corrections remain bounded and rate-limited; its feedback ceiling retains the reference `Pt=5` total command headroom, and final command saturation plus the control safety module remain active.
+- This build uses a target-scheduled RBF base at the firmware's 20 ms sample period: 10 N is `Kp=1.00`, `Ki=4.00`, `Kd=2.00`; 15 N and 20 N are `Kp=1.10`, `Ki=4.00`, `Kd=2.10`. Targets below 10 N and above 20 N hold the nearest calibrated base rather than extrapolating. When absolute error is at least 1 N, variable-universe fuzzy corrections use enlarged but bounded, rate-limited spans; below 0.5 N, they may not increase Kp or Kd. `Pt=0`; the feedback ceiling retains the reference `Pt=5` total command headroom, and final command saturation plus the control safety module remain active.
 - Direct torque modes are accepted only through the control module and capped at 150 with the same rate limiter.
 - USART2 data is non-blocking and does not share the HMI UART or SD-card path.
 

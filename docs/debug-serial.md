@@ -17,7 +17,7 @@ Use a **3.3 V TTL** adapter. Do not connect the adapter 5 V/VCC pin to the board
 - 115200 baud, 8 data bits, no parity, 1 stop bit.
 - The firmware attempts best-effort CSV at 50 Hz (every 20 ms). A busy transmitter drops a frame rather than delaying control or SD-card logging.
 - Format: `TLM,time_ms,mode,target_N,actual_N,adc_raw,output,error,integral,pi_feedback,fault,fault_reason,fault_adc_raw,fault_raw_N,fault_mode,fault_target_N,Kp,Ki,Kd`.
-- `Kp`, `Ki`, and `Kd` are read-only samples of the currently effective PID gains. In the current RBF/variable-universe fuzzy build, they begin from `1.10`, `4.00`, and `2.10` and may change only within the firmware's bounded, rate-limited adaptive envelope.
+- `Kp`, `Ki`, and `Kd` are read-only samples of the currently effective PID gains. The RBF base is `1.00/4.00/2.00` at 10 N and `1.10/4.00/2.10` at 15 N and 20 N; targets outside 10...20 N use the nearest calibrated base. The reported gains may then vary only within the firmware's bounded, rate-limited variable-universe fuzzy envelope.
 - `fault_reason`: `0=none`, `1=raw tension >=100 N`, `2=PID target request outside [0,25) N`, `3=direct command outside 0..150`, `4=invalid retained target state`. The remaining `fault_*` values are latched from the exact control tick that triggered the fault.
 
 ## Command protocol

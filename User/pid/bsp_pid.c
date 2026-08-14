@@ -9,9 +9,10 @@ _pid pid;
 /* Valid physical scheduling range.  These are force values in N, not model values. */
 #define PID_TARGET_MAX_N               (25.0f)
 #define PID_RBF_NODE_COUNT             (4U)
+#define PID_BASE_RBF_NODE_COUNT        (3U)
 #define PID_FUZZY_SET_COUNT            (7U)
 
-/* Fixed-PID candidate for the balanced-response Pt=0 diagnostic run. */
+/* Fallback before a valid target has been received. */
 #define PID_BASE_KP                    (1.10f)
 #define PID_BASE_KI                    (4.0f)
 #define PID_BASE_KD                    (2.10f)
@@ -37,13 +38,22 @@ _pid pid;
 #define PID_BASE_PT                    PID_REFERENCE_PT
 #endif
 
-/* Conservative adaptive envelope around the original PID reference. */
+/* Absolute adaptive envelope. Final motor-command safeguards stay external. */
 #define PID_KP_MIN                     (0.80f)
-#define PID_KP_MAX                     (1.20f)
+#define PID_KP_MAX                     (1.40f)
 #define PID_KI_MIN                     (3.60f)
 #define PID_KI_MAX                     (4.40f)
 #define PID_KD_MIN                     (1.60f)
-#define PID_KD_MAX                     (2.40f)
+#define PID_KD_MAX                     (2.60f)
+
+/* Expand only the transient fuzzy authority; keep the settled loop conservative. */
+#define PID_STEADY_ERROR_N             (0.50f)
+#define PID_TRANSIENT_ERROR_N          (1.00f)
+#define PID_TRANSIENT_KP_UP_SCALE      (2.50f) /* RBF span: up to about +25%. */
+#define PID_TRANSIENT_KP_DOWN_SCALE    (1.50f) /* RBF span: up to about -15%. */
+#define PID_TRANSIENT_KI_SCALE         (1.60f) /* RBF span: up to about +/-8%. */
+#define PID_TRANSIENT_KD_UP_SCALE      (1.67f) /* RBF span: up to about +20%. */
+#define PID_TRANSIENT_KD_DOWN_SCALE    (1.25f) /* RBF span: up to about -15%. */
 
 /* Smooth parameter transitions so sensor noise cannot jump a gain in one tick. */
 #define PID_KP_CHANGE_PER_TICK         (0.010f)
@@ -51,11 +61,13 @@ _pid pid;
 #define PID_KD_CHANGE_PER_TICK         (0.020f)
 
 static uint8_t rbf_initialized;
+static uint8_t base_rbf_initialized;
 static uint8_t fuzzy_initialized;
 /* Volatile keeps the production adaptive implementation compiled for a
  * warning-free diagnostic build; it is never writable through a command path. */
 static volatile uint8_t pid_diagnostic_fixed_baseline = PID_DIAGNOSTIC_FIXED_BASELINE;
 static float rbf_weights[5][PID_RBF_NODE_COUNT];
+static float base_rbf_weights[3][PID_BASE_RBF_NODE_COUNT];
 static float fuzzy_error_last;
 static float fuzzy_error_peak;
 static float fuzzy_kp;
@@ -186,6 +198,124 @@ static void PID_RbfInit(void)
     if (rbf_initialized != 0U) return;
     for (i = 0U; i < 5U; ++i) PID_RbfSolve(node_outputs[i], rbf_weights[i]);
     rbf_initialized = 1U;
+}
+
+/*
+ * Calibrated physical-force base gains.  The base RBF is deliberately held at
+ * its nearest validated endpoint outside 10...20 N; it must never extrapolate
+ * a higher or lower gain from an untested operating point.
+ */
+static void PID_BaseRbfSolve(const float output_at_nodes[PID_BASE_RBF_NODE_COUNT],
+                             float weights[PID_BASE_RBF_NODE_COUNT])
+{
+    static const float centres[PID_BASE_RBF_NODE_COUNT] = {10.0f, 15.0f, 20.0f};
+    const float sigma = 4.5f;
+    float augmented[PID_BASE_RBF_NODE_COUNT][PID_BASE_RBF_NODE_COUNT + 1U];
+    float pivot_value;
+    float factor;
+    float temp;
+    uint8_t i;
+    uint8_t j;
+    uint8_t k;
+    uint8_t pivot;
+
+    for (i = 0U; i < PID_BASE_RBF_NODE_COUNT; ++i)
+    {
+        for (j = 0U; j < PID_BASE_RBF_NODE_COUNT; ++j)
+        {
+            temp = centres[i] - centres[j];
+            augmented[i][j] = expf(-(temp * temp) / (2.0f * sigma * sigma));
+        }
+        augmented[i][PID_BASE_RBF_NODE_COUNT] = output_at_nodes[i];
+    }
+
+    for (k = 0U; k < PID_BASE_RBF_NODE_COUNT; ++k)
+    {
+        pivot = k;
+        pivot_value = fabsf(augmented[k][k]);
+        for (i = (uint8_t)(k + 1U); i < PID_BASE_RBF_NODE_COUNT; ++i)
+        {
+            if (fabsf(augmented[i][k]) > pivot_value)
+            {
+                pivot = i;
+                pivot_value = fabsf(augmented[i][k]);
+            }
+        }
+        if (pivot_value < 1.0e-6f)
+        {
+            for (i = 0U; i < PID_BASE_RBF_NODE_COUNT; ++i) weights[i] = 0.0f;
+            return;
+        }
+        if (pivot != k)
+        {
+            for (j = k; j <= PID_BASE_RBF_NODE_COUNT; ++j)
+            {
+                temp = augmented[k][j];
+                augmented[k][j] = augmented[pivot][j];
+                augmented[pivot][j] = temp;
+            }
+        }
+        temp = augmented[k][k];
+        for (j = k; j <= PID_BASE_RBF_NODE_COUNT; ++j) augmented[k][j] /= temp;
+        for (i = 0U; i < PID_BASE_RBF_NODE_COUNT; ++i)
+        {
+            if (i == k) continue;
+            factor = augmented[i][k];
+            for (j = k; j <= PID_BASE_RBF_NODE_COUNT; ++j)
+                augmented[i][j] -= factor * augmented[k][j];
+        }
+    }
+    for (i = 0U; i < PID_BASE_RBF_NODE_COUNT; ++i)
+        weights[i] = augmented[i][PID_BASE_RBF_NODE_COUNT];
+}
+
+static void PID_BaseRbfInit(void)
+{
+    /* 10 N: recovered original calibration; 15/20 N: verified bench calibration. */
+    static const float node_outputs[3][PID_BASE_RBF_NODE_COUNT] =
+    {
+        {1.00f, 1.10f, 1.10f},
+        {4.00f, 4.00f, 4.00f},
+        {2.00f, 2.10f, 2.10f}
+    };
+    uint8_t i;
+
+    if (base_rbf_initialized != 0U) return;
+    for (i = 0U; i < 3U; ++i) PID_BaseRbfSolve(node_outputs[i], base_rbf_weights[i]);
+    base_rbf_initialized = 1U;
+}
+
+static void PID_BaseRbfSchedule(float target_n, float *kp0, float *ki0, float *kd0)
+{
+    static const float centres[PID_BASE_RBF_NODE_COUNT] = {10.0f, 15.0f, 20.0f};
+    const float sigma = 4.5f;
+    float basis[PID_BASE_RBF_NODE_COUNT];
+    float delta;
+    uint8_t i;
+    uint8_t j;
+
+    PID_BaseRbfInit();
+    target_n = PID_Sat(target_n, 10.0f, 20.0f);
+    for (j = 0U; j < PID_BASE_RBF_NODE_COUNT; ++j)
+    {
+        delta = target_n - centres[j];
+        basis[j] = expf(-(delta * delta) / (2.0f * sigma * sigma));
+    }
+
+    *kp0 = 0.0f;
+    *ki0 = 0.0f;
+    *kd0 = 0.0f;
+    for (i = 0U; i < PID_BASE_RBF_NODE_COUNT; ++i)
+    {
+        *kp0 += basis[i] * base_rbf_weights[0][i];
+        *ki0 += basis[i] * base_rbf_weights[1][i];
+        *kd0 += basis[i] * base_rbf_weights[2][i];
+    }
+
+    /* Bound interpolation to measured node values as well as the global envelope. */
+    *kp0 = PID_Sat(*kp0, 1.00f, 1.10f);
+    *ki0 = PID_Sat(*ki0, 4.00f, 4.00f);
+    *kd0 = PID_Sat(*kd0, 2.00f, 2.10f);
 }
 
 static void PID_RbfSchedule(float target_n, float *e0, float *ec0,
@@ -333,26 +463,38 @@ static void PID_AdaptiveGains(float target_n, float error_n,
     float requested_kp;
     float requested_ki;
     float requested_kd;
+    float base_kp;
+    float base_ki;
+    float base_kd;
+
+    if (PID_IsFinite(target_n) != 0U)
+        PID_BaseRbfSchedule(target_n, &base_kp, &base_ki, &base_kd);
+    else
+    {
+        base_kp = PID_BASE_KP;
+        base_ki = PID_BASE_KI;
+        base_kd = PID_BASE_KD;
+    }
 
     if (pid_diagnostic_fixed_baseline != 0U)
     {
         /*
-         * Diagnostic baseline: deliberately bypass RBF scheduling and all
-         * fuzzy corrections. PID_realize(), its anti-windup, output
+         * Diagnostic baseline: retain only the calibrated base RBF and bypass
+         * all fuzzy corrections. PID_realize(), its anti-windup, output
          * saturation, and the control-module safety protections are unchanged.
          */
-        *kp = PID_BASE_KP;
-        *ki = PID_BASE_KI;
-        *kd = PID_BASE_KD;
+        *kp = base_kp;
+        *ki = base_ki;
+        *kd = base_kd;
         return;
     }
 
     if ((PID_IsFinite(target_n) == 0U) || (PID_IsFinite(error_n) == 0U))
     {
         PID_FuzzyReset();
-        *kp = PID_BASE_KP;
-        *ki = PID_BASE_KI;
-        *kd = PID_BASE_KD;
+        *kp = base_kp;
+        *ki = base_ki;
+        *kd = base_kd;
         return;
     }
 
@@ -361,9 +503,9 @@ static void PID_AdaptiveGains(float target_n, float error_n,
     {
         fuzzy_error_last = error_n;
         fuzzy_error_peak = PID_Max(e0, fabsf(error_n));
-        fuzzy_kp = PID_BASE_KP;
-        fuzzy_ki = PID_BASE_KI;
-        fuzzy_kd = PID_BASE_KD;
+        fuzzy_kp = base_kp;
+        fuzzy_ki = base_ki;
+        fuzzy_kd = base_kd;
         fuzzy_initialized = 1U;
     }
 
@@ -377,16 +519,26 @@ static void PID_AdaptiveGains(float target_n, float error_n,
     ecn = PID_Sat(error_change / PID_Sat(ec0 * universe_scale, 0.08f, 0.80f), -1.0f, 1.0f);
     PID_FuzzyRules(en, ecn, &qp, &qi, &qd);
 
-    /* Near the target, a noisy measurement may only reduce Kp, never boost it. */
-    if (fabsf(error_n) < 0.50f)
+    if (fabsf(error_n) >= PID_TRANSIENT_ERROR_N)
     {
-        if (qp > 0.0f) qp = 0.0f;
-        if (fabsf(error_change) > ec0) qd = PID_Max(qd, 0.35f);
+        /* Keep the target-dependent RBF shape while increasing transient authority. */
+        kp_span *= (qp >= 0.0f) ? PID_TRANSIENT_KP_UP_SCALE
+                                : PID_TRANSIENT_KP_DOWN_SCALE;
+        ki_span *= PID_TRANSIENT_KI_SCALE;
+        kd_span *= (qd >= 0.0f) ? PID_TRANSIENT_KD_UP_SCALE
+                                : PID_TRANSIENT_KD_DOWN_SCALE;
     }
 
-    requested_kp = PID_BASE_KP * (1.0f + kp_span * qp);
-    requested_ki = PID_BASE_KI * (1.0f + ki_span * qi);
-    requested_kd = PID_BASE_KD * (1.0f + kd_span * qd);
+    /* At steady state, measurement spikes may never boost Kp or Kd. */
+    if (fabsf(error_n) < PID_STEADY_ERROR_N)
+    {
+        if (qp > 0.0f) qp = 0.0f;
+        if (qd > 0.0f) qd = 0.0f;
+    }
+
+    requested_kp = base_kp * (1.0f + kp_span * qp);
+    requested_ki = base_ki * (1.0f + ki_span * qi);
+    requested_kd = base_kd * (1.0f + kd_span * qd);
     requested_kp = PID_Sat(requested_kp, PID_KP_MIN, PID_KP_MAX);
     requested_ki = PID_Sat(requested_ki, PID_KI_MIN, PID_KI_MAX);
     requested_kd = PID_Sat(requested_kd, PID_KD_MIN, PID_KD_MAX);
@@ -434,7 +586,9 @@ void PID_param_init(void)
     pid.K_ff_rpm = 0.0f;
     pid.Kp_rpm = 0.0f;
     rbf_initialized = 0U;
+    base_rbf_initialized = 0U;
     PID_RbfInit();
+    PID_BaseRbfInit();
     PID_FuzzyReset();
 }
 

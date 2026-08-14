@@ -2,7 +2,7 @@
 
 ## Decision
 
-Use the non-ESO RBF/variable-universe fuzzy PID structure from `PMSM_PI_decomposition36.slx`: the RBF meta scheduler generates target-dependent base parameters, and the 20 ms firmware controller applies the 49-rule variable-universe fuzzy correction. Retain the existing `Pt * target` feedforward term; do not port the ESO path.
+Use the non-ESO RBF/variable-universe fuzzy PID structure from `PMSM_PI_decomposition36.slx`: the RBF meta scheduler generates target-dependent base parameters, and the 20 ms firmware controller applies the 49-rule variable-universe fuzzy correction. The current diagnostic calibration uses `Pt=0` while retaining the reference feedback headroom; do not port the ESO path.
 
 Add a separate, configurable USART3 debug link. It emits 10 Hz non-blocking telemetry and accepts only an allowlisted ASCII command set. Commands are parsed in the main loop and applied at the next 20 ms control boundary.
 
