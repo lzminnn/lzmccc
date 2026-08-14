@@ -11,7 +11,7 @@ This workspace cannot run Keil/ARMCC itself; the successful local Keil build is 
 - The Keil project compiles `User/tim/bsp_basic_tim_safe.c`, not the legacy timer implementation.
 - That TIM6 adapter is the sole compiled caller of `CAN_Send_TorqueControl_Ext`.
 - `User/control/bsp_control_limits.h` fixes the admitted target below 25 N and the raw-force latch at 100 N.
-- `User/pid/bsp_pid.c` uses the non-ESO RBF-scheduled variable-universe fuzzy PID at the firmware's 20 ms sample period.
+- This diagnostic build holds PID at `Kp=1.10`, `Ki=4.00`, `Kd=2.10`, `Pt=0` and bypasses RBF/variable-universe fuzzy corrections at the firmware's 20 ms sample period. Its feedback ceiling retains the reference `Pt=5` total command headroom; final command saturation and the control safety module remain active.
 - Direct torque modes are accepted only through the control module and capped at 150 with the same rate limiter.
 - USART2 data is non-blocking and does not share the HMI UART or SD-card path.
 

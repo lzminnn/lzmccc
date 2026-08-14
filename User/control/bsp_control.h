@@ -4,6 +4,15 @@
 #include "stm32h7xx.h"
 #include "main.h"
 
+typedef enum
+{
+    CONTROL_FAULT_NONE = 0,
+    CONTROL_FAULT_RAW_TENSION,
+    CONTROL_FAULT_TARGET_REQUEST,
+    CONTROL_FAULT_DIRECT_REQUEST,
+    CONTROL_FAULT_TARGET_STATE
+} ControlFaultReason;
+
 typedef struct
 {
     uint32_t time_ms;
@@ -13,6 +22,11 @@ typedef struct
     int16_t output;
     WorkMode mode;
     uint8_t fault_latched;
+    ControlFaultReason fault_reason;
+    uint16_t fault_adc_raw;
+    float fault_raw_n;
+    WorkMode fault_mode;
+    float fault_target_n;
     float pid_error;
     float pid_integral;
     float pid_feedback;

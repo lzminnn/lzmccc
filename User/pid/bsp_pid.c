@@ -11,11 +11,31 @@ _pid pid;
 #define PID_RBF_NODE_COUNT             (4U)
 #define PID_FUZZY_SET_COUNT            (7U)
 
-/* Fixed-PID reference recovered from the original firmware. */
-#define PID_BASE_KP                    (1.0f)
+/* Fixed-PID candidate for the balanced-response Pt=0 diagnostic run. */
+#define PID_BASE_KP                    (1.10f)
 #define PID_BASE_KI                    (4.0f)
-#define PID_BASE_KD                    (2.0f)
-#define PID_BASE_PT                    (5.0f)
+#define PID_BASE_KD                    (2.10f)
+#define PID_REFERENCE_PT               (5.0f)
+
+/*
+ * Bench diagnostic build: hold the recovered original PID at its fixed
+ * baseline while retaining the complete control-safety path outside this
+ * module.  Set to 0 only after fixed-PID A/B data has been reviewed.
+ */
+#define PID_DIAGNOSTIC_FIXED_BASELINE   (1U)
+
+/*
+ * Feedforward-removal diagnostic. Keep the same total PID-mode command
+ * headroom that the reference Pt=5 path had, but require feedback to provide
+ * it. PT gain requests are overridden while this diagnostic is active.
+ */
+#define PID_DIAGNOSTIC_ZERO_PT          (1U)
+
+#if (PID_DIAGNOSTIC_ZERO_PT != 0U)
+#define PID_BASE_PT                    (0.0f)
+#else
+#define PID_BASE_PT                    PID_REFERENCE_PT
+#endif
 
 /* Conservative adaptive envelope around the original PID reference. */
 #define PID_KP_MIN                     (0.80f)
@@ -32,6 +52,9 @@ _pid pid;
 
 static uint8_t rbf_initialized;
 static uint8_t fuzzy_initialized;
+/* Volatile keeps the production adaptive implementation compiled for a
+ * warning-free diagnostic build; it is never writable through a command path. */
+static volatile uint8_t pid_diagnostic_fixed_baseline = PID_DIAGNOSTIC_FIXED_BASELINE;
 static float rbf_weights[5][PID_RBF_NODE_COUNT];
 static float fuzzy_error_last;
 static float fuzzy_error_peak;
@@ -66,6 +89,18 @@ static float PID_LimitChange(float current, float target, float maximum_change)
     if (target > current + maximum_change) return current + maximum_change;
     if (target < current - maximum_change) return current - maximum_change;
     return target;
+}
+
+static float PID_FeedbackLimit(float target_n)
+{
+    float limit = 10.0f * target_n;
+
+    if (limit < 30.0f) limit = 30.0f;
+#if (PID_DIAGNOSTIC_ZERO_PT != 0U)
+    /* Preserve the reference Pt=5 total command headroom without feedforward. */
+    limit += PID_REFERENCE_PT * target_n;
+#endif
+    return limit;
 }
 
 /*
@@ -299,6 +334,19 @@ static void PID_AdaptiveGains(float target_n, float error_n,
     float requested_ki;
     float requested_kd;
 
+    if (pid_diagnostic_fixed_baseline != 0U)
+    {
+        /*
+         * Diagnostic baseline: deliberately bypass RBF scheduling and all
+         * fuzzy corrections. PID_realize(), its anti-windup, output
+         * saturation, and the control-module safety protections are unchanged.
+         */
+        *kp = PID_BASE_KP;
+        *ki = PID_BASE_KI;
+        *kd = PID_BASE_KD;
+        return;
+    }
+
     if ((PID_IsFinite(target_n) == 0U) || (PID_IsFinite(error_n) == 0U))
     {
         PID_FuzzyReset();
@@ -428,9 +476,12 @@ float PID_realize(float target_val, float actual_val)
         pid_step = 1U;
     }
 
+#if (PID_DIAGNOSTIC_ZERO_PT != 0U)
+    /* A queued PT command must not invalidate the Pt=0 comparison run. */
+    pid.Pt = PID_BASE_PT;
+#endif
     PID_AdaptiveGains(target_val, pid.err, &pid.Kp, &pid.Ki, &pid.Kd);
-    feedback_limit = 10.0f * target_val;
-    if (feedback_limit < 30.0f) feedback_limit = 30.0f;
+    feedback_limit = PID_FeedbackLimit(target_val);
     if ((pid.PID_term >= feedback_limit) && (pid.err > 0.0f)) allow_integral = 0U;
     if ((pid.PID_term <= -feedback_limit) && (pid.err < 0.0f)) allow_integral = 0U;
     if (allow_integral != 0U) pid.sum_03e += PID_SAMPLE_TIME_S * pid.err;

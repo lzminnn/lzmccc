@@ -18,6 +18,7 @@ function live_tlm_monitor(portName, durationSeconds)
 
     baudRate = 115200;
     rollingWindowSeconds = 60;
+    scrollStepSeconds = 3;
     staleGapSeconds = 0.35;
     projectRoot = fileparts(fileparts(mfilename('fullpath')));
     outputDir = fullfile(projectRoot, 'Output');
@@ -39,7 +40,8 @@ function live_tlm_monitor(portName, durationSeconds)
         error('Cannot create capture file: %s', csvPath);
     end
     fprintf(csvFile, ['host_time_iso,host_elapsed_s,device_time_ms,mode,target_n,actual_n,' ...
-        'raw_pull_n,adc_raw,output,error,integral,pi_feedback,fault,event\n']);
+        'raw_pull_n,adc_raw,output,error,integral,pi_feedback,fault,fault_reason,' ...
+        'fault_adc_raw,fault_raw_n,fault_mode,fault_target_n,kp,ki,kd,event\n']);
     % MATLAB does not expose fflush for file identifiers.  Reopen in append
     % mode so the header is committed before serial-port initialization.
     fclose(csvFile);
@@ -60,7 +62,8 @@ function live_tlm_monitor(portName, durationSeconds)
     end
     serialCleanup = onCleanup(@() closeSerialPort(serialHandle)); %#ok<NASGU>
 
-    [figureHandle, axesForce, axesControl, axesAdc, statusLabel] = createMonitorFigure(portName);
+    [forceFigure, axesForce, gainsFigure, axesGains, statusLabel, forceLiveButton, gainsLiveButton] = ...
+        createMonitorFigures(portName);
     startTime = tic;
     lastSampleAt = -inf;
     lastDeviceTimeMs = NaN;
@@ -73,10 +76,18 @@ function live_tlm_monitor(portName, durationSeconds)
     elapsed = zeros(0, 1);
     target = zeros(0, 1);
     actual = zeros(0, 1);
-    rawPull = zeros(0, 1);
-    output = zeros(0, 1);
-    errorValue = zeros(0, 1);
-    adcRaw = zeros(0, 1);
+    kp = zeros(0, 1);
+    ki = zeros(0, 1);
+    kd = zeros(0, 1);
+    % Keep the complete session in memory so the operator can review an
+    % earlier disturbance without stopping the capture. The visible window
+    % follows live data by default; mouse wheel/arrow keys switch it to
+    % history mode, and R/Home/the button return to live view.
+    viewState.followLive = true;
+    viewState.leftSeconds = 0;
+    set([forceFigure, gainsFigure], 'WindowScrollWheelFcn', @scrollHistory, ...
+        'KeyPressFcn', @keyHistory);
+    set([forceLiveButton, gainsLiveButton], 'Callback', @returnToLive);
 
     forceTargetLine = plot(axesForce, NaN, NaN, 'r--', 'LineWidth', 1.4, ...
         'DisplayName', 'Target (N)');
@@ -88,30 +99,20 @@ function live_tlm_monitor(portName, durationSeconds)
     ylim(axesForce, [-2, 26]);
     legend(axesForce, 'Location', 'northwest');
 
-    yyaxis(axesControl, 'left');
-    outputLine = plot(axesControl, NaN, NaN, 'Color', [0.10 0.60 0.20], ...
-        'LineWidth', 1.4, 'DisplayName', 'Motor output');
-    ylim(axesControl, [0, 310]);
-    ylabel(axesControl, 'Output');
-    yline(axesControl, 300, 'k:', '300 cap', 'HandleVisibility', 'off');
-    yyaxis(axesControl, 'right');
-    errorLine = plot(axesControl, NaN, NaN, 'Color', [0.55 0.15 0.70], ...
-        'LineWidth', 1.2, 'DisplayName', 'Error (N)');
-    ylabel(axesControl, 'Error (N)');
-    legend(axesControl, 'Location', 'northwest');
-
-    adcLine = plot(axesAdc, NaN, NaN, 'Color', [0.25 0.25 0.25], ...
-        'LineWidth', 1.1, 'DisplayName', 'Raw ADC');
-    hold(axesAdc, 'on');
-    yline(axesAdc, 20058, 'r--', '100 N raw trip threshold', 'DisplayName', 'Trip threshold');
-    hold(axesAdc, 'off');
-    ylim(axesAdc, [0, 65535]);
-    legend(axesAdc, 'Location', 'northwest');
+    kpLine = plot(axesGains, NaN, NaN, 'Color', [0.85 0.20 0.15], ...
+        'LineWidth', 1.3, 'DisplayName', 'Kp');
+    hold(axesGains, 'on');
+    kiLine = plot(axesGains, NaN, NaN, 'Color', [0.15 0.55 0.20], ...
+        'LineWidth', 1.3, 'DisplayName', 'Ki');
+    kdLine = plot(axesGains, NaN, NaN, 'Color', [0.15 0.35 0.85], ...
+        'LineWidth', 1.3, 'DisplayName', 'Kd');
+    hold(axesGains, 'off');
+    legend(axesGains, 'Location', 'northwest');
 
     fprintf('Read-only monitor started on %s at %d baud.\n', portName, baudRate);
     fprintf('CSV: %s\n', csvPath);
 
-    while isgraphics(figureHandle) && toc(startTime) < durationSeconds
+    while isgraphics(forceFigure) && isgraphics(gainsFigure) && toc(startTime) < durationSeconds
         receivedPacket = false;
         while serialHandle.NumBytesAvailable > 0
             try
@@ -143,34 +144,23 @@ function live_tlm_monitor(portName, durationSeconds)
             end
             if sample.fault && ~previousFault
                 faultCount = faultCount + 1;
-                eventName = appendEvent(eventName, "FAULT_LATCHED");
-                markFault(axesForce, axesControl, axesAdc, nowSeconds);
-                exportgraphics(figureHandle, pngPath, 'Resolution', 200);
+                eventName = appendEvent(eventName, "FAULT_" + faultReasonText(sample.faultReason));
+                markFault(axesForce, nowSeconds);
+                exportgraphics(forceFigure, pngPath, 'Resolution', 200);
             end
 
             elapsed(end + 1, 1) = nowSeconds; %#ok<AGROW>
             target(end + 1, 1) = sample.targetN; %#ok<AGROW>
             actual(end + 1, 1) = sample.actualN; %#ok<AGROW>
-            rawPull(end + 1, 1) = sample.rawPullN; %#ok<AGROW>
-            output(end + 1, 1) = sample.output; %#ok<AGROW>
-            errorValue(end + 1, 1) = sample.errorN; %#ok<AGROW>
-            adcRaw(end + 1, 1) = sample.adcRaw; %#ok<AGROW>
-
-            keep = elapsed >= (nowSeconds - rollingWindowSeconds);
-            elapsed = elapsed(keep);
-            target = target(keep);
-            actual = actual(keep);
-            rawPull = rawPull(keep); %#ok<NASGU>
-            output = output(keep);
-            errorValue = errorValue(keep);
-            adcRaw = adcRaw(keep);
-
+            kp(end + 1, 1) = sample.kp; %#ok<AGROW>
+            ki(end + 1, 1) = sample.ki; %#ok<AGROW>
+            kd(end + 1, 1) = sample.kd; %#ok<AGROW>
             set(forceTargetLine, 'XData', elapsed, 'YData', target);
             set(forceActualLine, 'XData', elapsed, 'YData', actual);
-            set(outputLine, 'XData', elapsed, 'YData', output);
-            set(errorLine, 'XData', elapsed, 'YData', errorValue);
-            set(adcLine, 'XData', elapsed, 'YData', adcRaw);
-            setRollingXLimit([axesForce, axesControl, axesAdc], nowSeconds, rollingWindowSeconds);
+            set(kpLine, 'XData', elapsed, 'YData', kp);
+            set(kiLine, 'XData', elapsed, 'YData', ki);
+            set(kdLine, 'XData', elapsed, 'YData', kd);
+            updateVisibleWindow(nowSeconds);
 
             recent = elapsed >= (nowSeconds - 5);
             recentMean = mean(actual(recent));
@@ -180,7 +170,10 @@ function live_tlm_monitor(portName, durationSeconds)
                 sample.mode, sample.targetN, sample.actualN, sample.rawPullN, sample.output, ...
                 recentMean, recentStd, invalidLines, gapCount, resetCount, faultCount);
             if sample.fault
-                set(statusLabel, 'String', ['FAULT LATCHED - ' statusText], ...
+                faultText = sprintf('FAULT %s | latch ADC %u | latch raw %.2f N | latch target %.2f N | ', ...
+                    faultReasonText(sample.faultReason), sample.faultAdcRaw, ...
+                    sample.faultRawN, sample.faultTargetN);
+                set(statusLabel, 'String', [faultText statusText], ...
                     'BackgroundColor', [0.85 0.15 0.15], 'ForegroundColor', 'w');
             else
                 set(statusLabel, 'String', statusText, ...
@@ -188,10 +181,12 @@ function live_tlm_monitor(portName, durationSeconds)
             end
 
             hostTime = char(datetime('now', 'Format', 'yyyy-MM-dd''T''HH:mm:ss.SSS'));
-            fprintf(csvFile, ['%s,%.6f,%u,%u,%.3f,%.3f,%.3f,%u,%d,%.4f,%.4f,%.4f,%u,%s\n'], ...
+            fprintf(csvFile, ['%s,%.6f,%u,%u,%.3f,%.3f,%.3f,%u,%d,%.4f,%.4f,%.4f,%u,%u,%u,%.3f,%u,%.3f,%.3f,%.3f,%.3f,%s\n'], ...
                 hostTime, nowSeconds, sample.deviceTimeMs, sample.mode, sample.targetN, ...
                 sample.actualN, sample.rawPullN, sample.adcRaw, sample.output, ...
-                sample.errorN, sample.integral, sample.piFeedback, sample.fault, eventName);
+                sample.errorN, sample.integral, sample.piFeedback, sample.fault, ...
+                sample.faultReason, sample.faultAdcRaw, sample.faultRawN, ...
+                sample.faultMode, sample.faultTargetN, sample.kp, sample.ki, sample.kd, eventName);
 
             lastSampleAt = nowSeconds;
             lastDeviceTimeMs = sample.deviceTimeMs;
@@ -206,45 +201,115 @@ function live_tlm_monitor(portName, durationSeconds)
         end
     end
 
-    if isgraphics(figureHandle)
-        exportgraphics(figureHandle, pngPath, 'Resolution', 200);
+    if isgraphics(forceFigure)
+        exportgraphics(forceFigure, pngPath, 'Resolution', 200);
     end
     fprintf('Monitor stopped. PNG: %s\n', pngPath);
+
+    function scrollHistory(~, event)
+        if isempty(elapsed)
+            return;
+        end
+        currentLimits = xlim(axesForce);
+        shiftSeconds = scrollStepSeconds * event.VerticalScrollCount;
+        newestTime = elapsed(end);
+        oldestTime = max(0, elapsed(1));
+        viewState.followLive = false;
+        viewState.leftSeconds = min(max(oldestTime, currentLimits(1) + shiftSeconds), ...
+            max(oldestTime, newestTime - rollingWindowSeconds));
+        updateVisibleWindow(newestTime);
+    end
+
+    function keyHistory(~, event)
+        if isempty(elapsed)
+            return;
+        end
+        newestTime = elapsed(end);
+        switch lower(event.Key)
+            case {'r', 'home', 'end'}
+                returnToLive();
+            case 'leftarrow'
+                moveHistory(-scrollStepSeconds, newestTime);
+            case 'rightarrow'
+                moveHistory(scrollStepSeconds, newestTime);
+        end
+    end
+
+    function moveHistory(shiftSeconds, newestTime)
+        currentLimits = xlim(axesForce);
+        oldestTime = max(0, elapsed(1));
+        viewState.followLive = false;
+        viewState.leftSeconds = min(max(oldestTime, currentLimits(1) + shiftSeconds), ...
+            max(oldestTime, newestTime - rollingWindowSeconds));
+        updateVisibleWindow(newestTime);
+    end
+
+    function returnToLive(~, ~)
+        viewState.followLive = true;
+        if ~isempty(elapsed)
+            updateVisibleWindow(elapsed(end));
+        end
+    end
+
+    function updateVisibleWindow(nowSeconds)
+        if viewState.followLive
+            viewState.leftSeconds = max(0, nowSeconds - rollingWindowSeconds);
+        else
+            oldestTime = max(0, elapsed(1));
+            viewState.leftSeconds = min(max(oldestTime, viewState.leftSeconds), ...
+                max(oldestTime, nowSeconds - rollingWindowSeconds));
+        end
+        rightSeconds = max(rollingWindowSeconds, viewState.leftSeconds + rollingWindowSeconds);
+        xlim(axesForce, [viewState.leftSeconds, rightSeconds]);
+        xlim(axesGains, [viewState.leftSeconds, rightSeconds]);
+        if viewState.followLive
+            set([forceLiveButton, gainsLiveButton], 'String', 'Live: ON');
+        else
+            set([forceLiveButton, gainsLiveButton], 'String', 'Back to live');
+        end
+    end
 end
 
-function [figureHandle, axesForce, axesControl, axesAdc, statusLabel] = createMonitorFigure(portName)
-    figureHandle = figure('Name', ['Read-only STM32 monitor - ' char(portName)], ...
-        'NumberTitle', 'off', 'Color', 'w', 'Position', [80, 60, 1200, 860]);
-    tiled = tiledlayout(figureHandle, 3, 1, 'TileSpacing', 'compact', 'Padding', 'compact');
-
-    axesForce = nexttile(tiled, 1);
+function [forceFigure, axesForce, gainsFigure, axesGains, statusLabel, forceLiveButton, gainsLiveButton] = createMonitorFigures(portName)
+    forceFigure = figure('Name', ['STM32 force tracking - ' char(portName)], ...
+        'NumberTitle', 'off', 'Color', 'w', 'Position', [70, 80, 1200, 700]);
+    axesForce = axes(forceFigure, 'Position', [0.06, 0.10, 0.91, 0.82]);
     title(axesForce, 'Force tracking');
     ylabel(axesForce, 'Force (N)');
+    xlabel(axesForce, 'Time (s)  |  Wheel/Left/Right: history (3 s)  |  R/Home: live');
     grid(axesForce, 'on');
 
-    axesControl = nexttile(tiled, 2);
-    title(axesControl, 'Controller output and error');
-    grid(axesControl, 'on');
+    gainsFigure = figure('Name', ['STM32 adaptive PID gains - ' char(portName)], ...
+        'NumberTitle', 'off', 'Color', 'w', 'Position', [110, 120, 1200, 700]);
+    axesGains = axes(gainsFigure, 'Position', [0.06, 0.10, 0.91, 0.82]);
+    title(axesGains, 'Adaptive PID gains');
+    xlabel(axesGains, 'Time (s)');
+    ylabel(axesGains, 'Gain value');
+    grid(axesGains, 'on');
 
-    axesAdc = nexttile(tiled, 3);
-    title(axesAdc, 'Raw ADC (diagnostic only)');
-    xlabel(axesAdc, 'Host elapsed time (s)');
-    ylabel(axesAdc, 'ADC counts');
-    grid(axesAdc, 'on');
-
-    statusLabel = uicontrol(figureHandle, 'Style', 'text', 'Units', 'normalized', ...
-        'Position', [0.01 0.965 0.98 0.03], 'HorizontalAlignment', 'left', ...
+    statusLabel = uicontrol(forceFigure, 'Style', 'text', 'Units', 'normalized', ...
+        'Position', [0.01 0.965 0.88 0.03], 'HorizontalAlignment', 'left', ...
         'FontWeight', 'bold', 'BackgroundColor', [0.92 0.92 0.92], ...
         'String', 'Waiting for TLM data...');
+    forceLiveButton = uicontrol(forceFigure, 'Style', 'pushbutton', 'Units', 'normalized', ...
+        'Position', [0.90 0.965 0.09 0.03], 'String', 'Live: ON', ...
+        'TooltipString', 'Return the charts to the newest samples (R or Home).');
+    gainsLiveButton = uicontrol(gainsFigure, 'Style', 'pushbutton', 'Units', 'normalized', ...
+        'Position', [0.90 0.955 0.09 0.035], 'String', 'Live: ON', ...
+        'TooltipString', 'Return the charts to the newest samples (R or Home).');
 end
 
 function [sample, valid] = parseTlmPacket(line)
     sample = struct('deviceTimeMs', 0, 'mode', 0, 'targetN', 0, 'actualN', 0, ...
         'rawPullN', 0, 'adcRaw', 0, 'output', 0, 'errorN', 0, ...
-        'integral', 0, 'piFeedback', 0, 'fault', false);
+        'integral', 0, 'piFeedback', 0, 'fault', false, 'faultReason', 0, ...
+        'faultAdcRaw', 0, 'faultRawN', 0, 'faultMode', 0, 'faultTargetN', 0);
+    sample.kp = NaN;
+    sample.ki = NaN;
+    sample.kd = NaN;
     valid = false;
     fields = split(string(line), ',');
-    if numel(fields) ~= 11 || fields(1) ~= "TLM"
+    if ((numel(fields) ~= 11) && (numel(fields) ~= 16) && (numel(fields) ~= 19)) || fields(1) ~= "TLM"
         return;
     end
     values = str2double(fields(2:end));
@@ -263,21 +328,43 @@ function [sample, valid] = parseTlmPacket(line)
     sample.integral = values(8);
     sample.piFeedback = values(9);
     sample.fault = logical(values(10) ~= 0);
+    if numel(fields) == 16
+        sample.faultReason = uint8(values(11));
+        sample.faultAdcRaw = uint16(values(12));
+        sample.faultRawN = values(13);
+        sample.faultMode = uint8(values(14));
+        sample.faultTargetN = values(15);
+    end
+    if numel(fields) == 19
+        sample.faultReason = uint8(values(11));
+        sample.faultAdcRaw = uint16(values(12));
+        sample.faultRawN = values(13);
+        sample.faultMode = uint8(values(14));
+        sample.faultTargetN = values(15);
+        sample.kp = values(16);
+        sample.ki = values(17);
+        sample.kd = values(18);
+    end
     valid = true;
 end
 
-function setRollingXLimit(axesList, nowSeconds, windowSeconds)
-    left = max(0, nowSeconds - windowSeconds);
-    right = max(windowSeconds, nowSeconds);
-    for index = 1:numel(axesList)
-        xlim(axesList(index), [left, right]);
+function text = faultReasonText(reason)
+    switch reason
+        case 1
+            text = "RAW_TENSION";
+        case 2
+            text = "TARGET_REQUEST";
+        case 3
+            text = "DIRECT_REQUEST";
+        case 4
+            text = "TARGET_STATE";
+        otherwise
+            text = "UNKNOWN";
     end
 end
 
-function markFault(axesForce, axesControl, axesAdc, x)
+function markFault(axesForce, x)
     xline(axesForce, x, 'r-', 'FAULT', 'LineWidth', 1.5, 'HandleVisibility', 'off');
-    xline(axesControl, x, 'r-', 'LineWidth', 1.5, 'HandleVisibility', 'off');
-    xline(axesAdc, x, 'r-', 'LineWidth', 1.5, 'HandleVisibility', 'off');
 end
 
 function combined = appendEvent(currentEvent, newEvent)

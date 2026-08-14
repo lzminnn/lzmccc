@@ -3,7 +3,9 @@
 #define CONTROL_TICK_MS       20U
 #define HMI_PERIOD_MS         1000U
 #define LOG_PERIOD_MS         200U
-#define DEBUG_PERIOD_MS       100U
+/* Read-only USART2 telemetry is attempted at the 20 ms control cadence.
+ * A busy transmitter drops its frame in the foreground and never delays TIM6. */
+#define DEBUG_PERIOD_MS       20U
 
 static uint32_t elapsed_ms;
 static uint16_t hmi_elapsed_ms;

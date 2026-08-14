@@ -7,6 +7,7 @@
  * foreground loop that processes STOP, debug telemetry, and logging. */
 #define HMI_TX_QUEUE_DEPTH      32U
 #define HMI_TX_TIMEOUT_MS       200U
+#define HMI_RX_QUEUE_SIZE        64U
 
 static uint8_t frame_buf[8];
 static FrameParseState frame_state = FRAME_WAIT_HEADER;
@@ -21,6 +22,17 @@ static volatile uint8_t hmi_tx_head;
 static volatile uint8_t hmi_tx_tail;
 static volatile uint32_t hmi_tx_started_ms;
 static volatile uint32_t hmi_tx_drop_count;
+static uint8_t hmi_rx_queue[HMI_RX_QUEUE_SIZE];
+static volatile uint8_t hmi_rx_head;
+static volatile uint8_t hmi_rx_tail;
+static volatile uint8_t hmi_rx_overflow;
+
+static uint8_t HMI_RxNextIndex(uint8_t index)
+{
+    index++;
+    if (index >= HMI_RX_QUEUE_SIZE) index = 0U;
+    return index;
+}
 
 static uint8_t HMI_NextIndex(uint8_t index)
 {
@@ -97,6 +109,51 @@ void BSP_UartParse_Init(void)
     frame_state = FRAME_WAIT_HEADER;
     data_index = 0U;
     memset(frame_buf, 0, sizeof(frame_buf));
+}
+
+void BSP_UartRx_Init(void)
+{
+    hmi_rx_head = 0U;
+    hmi_rx_tail = 0U;
+    hmi_rx_overflow = 0U;
+}
+
+void BSP_UartRx_PushByteFromISR(uint8_t byte)
+{
+    uint8_t next_head = HMI_RxNextIndex(hmi_rx_head);
+    if (next_head == hmi_rx_tail)
+    {
+        hmi_rx_overflow = 1U;
+        return;
+    }
+    hmi_rx_queue[hmi_rx_head] = byte;
+    __DMB();
+    hmi_rx_head = next_head;
+}
+
+uint8_t BSP_UartRx_PopByte(uint8_t *byte)
+{
+    if (hmi_rx_tail == hmi_rx_head) return 0U;
+    *byte = hmi_rx_queue[hmi_rx_tail];
+    __DMB();
+    hmi_rx_tail = HMI_RxNextIndex(hmi_rx_tail);
+    return 1U;
+}
+
+uint8_t BSP_UartRx_TakeOverflow(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    uint8_t overflow;
+
+    __disable_irq();
+    overflow = hmi_rx_overflow;
+    if (overflow != 0U)
+    {
+        hmi_rx_tail = hmi_rx_head;
+        hmi_rx_overflow = 0U;
+    }
+    if (primask == 0U) __enable_irq();
+    return overflow;
 }
 
 UartParseResult BSP_UartParse_ProcessByte(uint8_t byte)

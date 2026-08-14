@@ -1804,8 +1804,8 @@
       <tvExp>0</tvExp>
       <tvExpOptDlg>0</tvExpOptDlg>
       <bDave2>0</bDave2>
-      <PathWithFileName>..\..\User\screen\bsp_screen.c</PathWithFileName>
-      <FilenameWithoutPath>bsp_screen.c</FilenameWithoutPath>
+      <PathWithFileName>..\..\User\screen\bsp_screen_safe.c</PathWithFileName>
+      <FilenameWithoutPath>bsp_screen_safe.c</FilenameWithoutPath>
       <RteFlg>0</RteFlg>
       <bShared>0</bShared>
     </File>

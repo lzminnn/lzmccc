@@ -192,16 +192,14 @@ void PendSV_Handler(void)
 
 	
 
-extern uint8_t Rxflag;//接收标志位，用于通知主程序 “有新数据接收”
-extern uint8_t ucTemp;//临时存储接收到的 1 个字节数据
+extern void BSP_UartRx_PushByteFromISR(uint8_t byte);
 void DEBUG_USART_IRQHandler(void)
 {
 	HAL_UART_IRQHandler(&UartHandle);	
 	if(__HAL_UART_GET_IT( &UartHandle, UART_IT_RXNE ) != RESET)
 	{		
 		    // 直接读取数据寄存器（非阻塞），避免使用HAL_UART_Receive
-        ucTemp = (uint8_t)(DEBUG_USART->RDR & 0x00FF); // 读取接收数据
-        Rxflag=1;		
+        BSP_UartRx_PushByteFromISR((uint8_t)(DEBUG_USART->RDR & 0x00FF));
 //        HAL_UART_Receive(&UartHandle, (uint8_t *)&ucTemp, 1, 1000); 
         __HAL_UART_CLEAR_IT(&UartHandle, UART_IT_RXNE); // 手动清标志		
 	}

@@ -1,6 +1,7 @@
 #include "./debug_link/bsp_debug_link.h"
 #include "./control/bsp_control.h"
 #include "./control/bsp_control_limits.h"
+#include "./pid/bsp_pid.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,10 +53,13 @@ static void DebugLink_BuildTelemetry(void)
     ControlSnapshot snapshot;
     if (tx_index != tx_length) return;
     Control_GetSnapshot(&snapshot);
-    length = sprintf(tx_buffer, "TLM,%lu,%u,%.2f,%.2f,%u,%d,%.3f,%.3f,%.3f,%u\r\n",
+    length = sprintf(tx_buffer, "TLM,%lu,%u,%.2f,%.2f,%u,%d,%.3f,%.3f,%.3f,%u,%u,%u,%.2f,%u,%.2f,%.3f,%.3f,%.3f\r\n",
         (unsigned long)snapshot.time_ms, (unsigned int)snapshot.mode, snapshot.target_n, snapshot.actual_n,
         (unsigned int)snapshot.adc_raw, (int)snapshot.output, snapshot.pid_error,
-        snapshot.pid_integral, snapshot.pid_feedback, (unsigned int)snapshot.fault_latched);
+        snapshot.pid_integral, snapshot.pid_feedback, (unsigned int)snapshot.fault_latched,
+        (unsigned int)snapshot.fault_reason, (unsigned int)snapshot.fault_adc_raw,
+        snapshot.fault_raw_n, (unsigned int)snapshot.fault_mode, snapshot.fault_target_n,
+        pid.Kp, pid.Ki, pid.Kd);
     if ((length > 0) && ((uint16_t)length < sizeof(tx_buffer)))
     {
         tx_length = (uint16_t)length;

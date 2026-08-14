@@ -15,8 +15,10 @@ Use a **3.3 V TTL** adapter. Do not connect the adapter 5 V/VCC pin to the board
 ## Settings and telemetry
 
 - 115200 baud, 8 data bits, no parity, 1 stop bit.
-- The firmware emits best-effort CSV at 10 Hz. A busy transmitter drops a frame rather than delaying control or SD-card logging.
-- Format: `TLM,time_ms,mode,target_N,actual_N,adc_raw,output,error,integral,pi_feedback,fault`.
+- The firmware attempts best-effort CSV at 50 Hz (every 20 ms). A busy transmitter drops a frame rather than delaying control or SD-card logging.
+- Format: `TLM,time_ms,mode,target_N,actual_N,adc_raw,output,error,integral,pi_feedback,fault,fault_reason,fault_adc_raw,fault_raw_N,fault_mode,fault_target_N,Kp,Ki,Kd`.
+- `Kp`, `Ki`, and `Kd` are read-only samples of the currently effective PID gains. In the current fixed-PID diagnostic build they remain `1.10`, `4.00`, and `2.10` during PID operation.
+- `fault_reason`: `0=none`, `1=raw tension >=100 N`, `2=PID target request outside [0,25) N`, `3=direct command outside 0..150`, `4=invalid retained target state`. The remaining `fault_*` values are latched from the exact control tick that triggered the fault.
 
 ## Command protocol
 
@@ -29,6 +31,8 @@ Send one uppercase ASCII command followed by CR or LF. There is no command to em
 | `MODE PID1` / `MODE PID2` | Start the selected PI mode using the previously admitted target. |
 | `STOP` | Queue the dominant zero-output stop request. |
 | `KP 0..20`, `KI 0..20`, `PT 0..20` | Queue one PI parameter update. |
+
+In the current `Pt=0` diagnostic firmware, the control tick overrides any queued `PT` value back to `0`; this keeps the comparison condition fixed.
 
 The control loop applies requests at its next 20 ms tick. A queued `STOP` cannot be superseded before that tick. A raw measured tension of 100 N or more latches an immediate stop; only the existing local recovery procedure/restart may clear it.
 

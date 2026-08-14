@@ -58,8 +58,9 @@ extern _pid pid;             //声明，引用
 WorkMode control_mode = MODE_STOP;//修改：默认停止模式
 int16_t direct_torque_output = 0;       // 初始直接输出值
 
-volatile uint8_t Rxflag=0;
-uint8_t ucTemp;
+extern void BSP_UartRx_Init(void);
+extern uint8_t BSP_UartRx_PopByte(uint8_t *byte);
+extern uint8_t BSP_UartRx_TakeOverflow(void);
 
 //定时器分频计数
 uint16_t hmi_divider = 0;               // 分频计数器（记录定时器中断次数）
@@ -67,6 +68,20 @@ volatile uint8_t hmi_slow_send_flag = 0;
 float rounded_err;
 uint8_t first_time_init = 1; // 初始化为1，表示首次设置
 float actual_pull_std=0;
+
+static uint8_t HmiTargetFromCentin(int32_t centin, float *target_n)
+{
+    if ((centin < 0) || (centin >= 2500)) return 0U;
+    *target_n = (float)centin / 100.0f;
+    return 1U;
+}
+
+static uint8_t HmiDirectFromInteger(int32_t value, int16_t *direct_output)
+{
+    if ((value < 0) || (value > 150)) return 0U;
+    *direct_output = (int16_t)value;
+    return 1U;
+}
 
 ///* RTC相关变量 */
 //RTC_HandleTypeDef hrtc;         // RTC句柄
@@ -100,117 +115,38 @@ char log_buffer[128] = {0};      // 日志数据缓冲区（格式化字符串用）
  * @param state：手柄状态（HANDLE_STATE_xxx）
  */
 void SetWorkModeByState(HandleState state)
-	{
-		WorkMode old_mode = control_mode;
-		// 仅当状态不是“释放”时才更新模式（确保无指令时不触发）
-    if (state == HANDLE_STATE_RELEASED)
-
-			 {
-        return;
-       }
-
-    switch(state) {
+{
+    /* Every input source enters the same checked control-request seam. */
+    switch (state)
+    {
         case HANDLE_STATE_CLIMB:
-            control_mode = MODE_PID1;
-            target_pull = climb_pull;
+            Control_RequestProfile(MODE_PID1, climb_pull);
             LED_RED;
             break;
         case HANDLE_STATE_HOVER:
-            control_mode = MODE_PID2;
-            target_pull = hover_pull;
+            Control_RequestProfile(MODE_PID2, hover_pull);
             LED_YELLOW;
             break;
         case HANDLE_STATE_FAST:
-            control_mode = MODE_DIRECT1;
-            direct_torque_output = fast_torque;
+            Control_RequestProfile(MODE_DIRECT1, (float)fast_torque);
             LED_RED;
             break;
         case HANDLE_STATE_SLOW:
-            control_mode = MODE_DIRECT2;
-            direct_torque_output = slow_torque;
+            Control_RequestProfile(MODE_DIRECT2, (float)slow_torque);
             LED_YELLOW;
             break;
         case HANDLE_STATE_STOP:
-           // NVIC_SystemReset(); // 停止对应系统复位
-				    control_mode = MODE_STOP;
-
-            /* =====【修改2：停止时同时清除控制目标】===== */
-            target_pull = 0.0f;
-            direct_torque_output = 0;
-
-				    LED_BLUE;                 // 停止模式指示灯（蓝色）
-            break;
-        case HANDLE_STATE_RELEASED:
-            // 释放状态不切换模式（保持当前模式）
+            Control_RequestEmergencyStop();
+            LED_BLUE;
             break;
         default:
             break;
-	}
-
-
-	 /*
-     * =====【修改：PID1和PID2之间切换时保留积分】=====
-     *
-     * 这样进行5→20→10 N切换时，
-     * 输出不会突然掉回启动阶段。
-     */
-    if (((old_mode == MODE_PID1) || (old_mode == MODE_PID2)) &&((control_mode == MODE_PID1) || (control_mode == MODE_PID2)))
-    {
-        /*
-         * 保留sum_03e，仅消除目标跳变产生的微分冲击。
-         */
-        pid.prev_err = target_pull - actual_pull;
-        pid.Kd_term = 0.0f;
-        pid_step = 1;
     }
-    else
-    {
-        /*
-         * PID和直接模式、停止模式之间切换时，
-         * 才完整清除PID状态。
-         */
-        pid_step = 0;
-        pid.sum_03e = 0.0f;
-        pid.err = 0.0f;
-        pid.prev_err = 0.0f;
-        pid.Kd_term = 0.0f;
-        pid.PID_term = 0.0f;
-
-		  	pid.PT_term = 0.0f;
-        pid.KP_term = 0.0f;
-        pid.Ki_term = 0.0f;
-        pid.integral_term = 0.0f;
-        pid.PI_term = 0.0f;
-    }
-
-
-
-//    // 重置PID状态（通用逻辑）
-//    pid_step = 0;
-//    pid.sum_03e = 0.0f;
-//	//修改3
-//	  pid.err = 0.0f;
-//    pid.prev_err = 0.0f;
-//	  pid.Kd_term = 0.0f;
-//    pid.PID_term = 0.0f;
-    switch (state) {
-        case HANDLE_STATE_CLIMB: Control_RequestProfile(MODE_PID1, climb_pull); break;
-        case HANDLE_STATE_HOVER: Control_RequestProfile(MODE_PID2, hover_pull); break;
-        case HANDLE_STATE_FAST:
-        case HANDLE_STATE_SLOW:
-        case HANDLE_STATE_STOP: Control_RequestStop(); break;
-        default: break;
-    }
-    return;
-
-  }
+}
 
 /**
   * @brief  主函数
-  * @param  无
-  * @retval 无
-  */
-int main(void)
+  */int main(void)
 {
 	/* 系统时钟初始化成480MHz */
 	SystemClock_Config();
@@ -253,6 +189,7 @@ int main(void)
 
 	 /* 5初始化帧解析器子程序 */
   BSP_UartParse_Init();
+  BSP_UartRx_Init();
 
 	/* 6添加手柄初始化 */
   Handle_Init();
@@ -371,99 +308,61 @@ int main(void)
         last_handle_state = current_handle_state; // 记录上次状态，避免重复触发
     }
 
-		//解析串口屏
-    if (Rxflag) {
-        // 调用 BSP 解析字节，处理结果
-        UartParseResult parse_res = BSP_UartParse_ProcessByte(ucTemp);
-        if (parse_res.is_frame_complete) {
-					  HandleState target_state; // 转换为对应的手柄状态
-            if (parse_res.cmd_type == 0x01) {                                        //爬升
-							  target_state = HANDLE_STATE_CLIMB;
-            } else if (parse_res.cmd_type == 0x02) {                              //盘旋
-							  target_state = HANDLE_STATE_HOVER;
-            }else if (parse_res.cmd_type == 0x03) {                                   //快速收线
-							  target_state = HANDLE_STATE_FAST;
-            }else if (parse_res.cmd_type == 0x04) {                                    //慢速收线
-							  target_state = HANDLE_STATE_SLOW;
-						}else if (parse_res.cmd_type == 0x18) {                                        //爬升显示框
-                // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
-							  climb_pull  = integer_part + decimal_part / 100.0f;
-							  LED_RED;
-                target_state = HANDLE_STATE_RELEASED;
-            } else if (parse_res.cmd_type == 0x19) {                              //盘旋显示框
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
-							  hover_pull = integer_part + decimal_part / 100.0f;
-							  LED_YELLOW;
-							  target_state = HANDLE_STATE_RELEASED;
-            }else if (parse_res.cmd_type == 0x20) {                                   //快速收线显示框
-                // ACL 指令：将整数赋值给有符号整型变量
-                fast_torque = (int16_t)parse_res.parsed_value;
-						    LED_RED;
-							  target_state = HANDLE_STATE_RELEASED;
-            }else if (parse_res.cmd_type == 0x21) {                                    //慢速收线显示框
-                // ACL 指令：将整数赋值给有符号整型变量
-                slow_torque  = (int16_t)parse_res.parsed_value;
-							  LED_YELLOW;
-							  target_state = HANDLE_STATE_RELEASED;
-            }else if (parse_res.cmd_type == 0x05) {                                    //停止
-							target_state = HANDLE_STATE_STOP;
-
-            }else if (parse_res.cmd_type == 0x12) {                                          //KP
-                // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
-							  Control_RequestGain(CONTROL_GAIN_KP, integer_part + decimal_part / 100.0f);
-							  target_state = HANDLE_STATE_RELEASED;
-//                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
-            } else if (parse_res.cmd_type == 0x13) {	                                  //KI
-                // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
-							  Control_RequestGain(CONTROL_GAIN_KI, integer_part + decimal_part / 100.0f);
-							  target_state = HANDLE_STATE_RELEASED;
-//                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
-            } else if (parse_res.cmd_type == 0x14) {	                                  //PT
-                // VAL 指令：拆分整数为小数格式
-                int32_t integer_part = parse_res.parsed_value / 100;
-                int32_t decimal_part = parse_res.parsed_value % 100;
-							  target_state = HANDLE_STATE_RELEASED;
-							  Control_RequestGain(CONTROL_GAIN_PT, integer_part + decimal_part / 100.0f);
-//                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
-						} else if (parse_res.cmd_type == 0x15){	                                  //Kd
-                // VAL 指令：拆分整数为小数格式
-							  /* Parameter is intentionally not exposed in the approved PI interface. */
-							  target_state = HANDLE_STATE_RELEASED;
-            } else if (parse_res.cmd_type == 0x16) {	                                  //差值上限
-                // VAL 指令：拆分整数为小数格式
-							  /* Parameter is intentionally not exposed in the approved PI interface. */
-							  target_state = HANDLE_STATE_RELEASED;
-//                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
-            } else if (parse_res.cmd_type == 0x17) {	                                  //差值下限
-                // VAL 指令：拆分整数为小数格式
-							  /* Parameter is intentionally not exposed in the approved PI interface. */
-							  target_state = HANDLE_STATE_RELEASED;
-//                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
-						}else if (parse_res.cmd_type == 0x22) {	                                  //积分占比
-                // VAL 指令：拆分整数为小数格式
-							  /* Parameter is intentionally not exposed in the approved PI interface. */
-							  target_state = HANDLE_STATE_RELEASED;
-//                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
-            }else if (parse_res.cmd_type == 0x23) {	                                  //转速补偿
-                // VAL 指令：拆分整数为小数格式
-							  /* Parameter is intentionally not exposed in the approved PI interface. */
-							  target_state = HANDLE_STATE_RELEASED;
-//                printf("解析到VAL: %d.%02d\r\n", integer_part, decimal_part);
-						}
-						SetWorkModeByState(target_state);
-//						LED_YELLOW; // LED 控制（业务逻辑）
-					}
-        Rxflag = 0;
-        __HAL_UART_ENABLE_IT(&UartHandle, UART_IT_RXNE);
+		//解析串口屏：中断生产、主循环消费；队列溢出时丢弃残帧，绝不执行残帧。
+    if (BSP_UartRx_TakeOverflow() != 0U) {
+        BSP_UartParse_Init();
     }
-//			if( Key_Scan(KEY1_GPIO_PORT,KEY1_PIN) == KEY_ON  )
+    {
+        uint8_t hmi_rx_byte;
+        while (BSP_UartRx_PopByte(&hmi_rx_byte) != 0U) {
+            UartParseResult parse_res = BSP_UartParse_ProcessByte(hmi_rx_byte);
+            if (parse_res.is_frame_complete) {
+                switch (parse_res.cmd_type) {
+                    case 0x01:
+                        SetWorkModeByState(HANDLE_STATE_CLIMB);
+                        break;
+                    case 0x02:
+                        SetWorkModeByState(HANDLE_STATE_HOVER);
+                        break;
+                    case 0x03:
+                        SetWorkModeByState(HANDLE_STATE_FAST);
+                        break;
+                    case 0x04:
+                        SetWorkModeByState(HANDLE_STATE_SLOW);
+                        break;
+                    case 0x05:
+                        SetWorkModeByState(HANDLE_STATE_STOP);
+                        break;
+                    case 0x18:
+                        (void)HmiTargetFromCentin(parse_res.parsed_value, &climb_pull);
+                        break;
+                    case 0x19:
+                        (void)HmiTargetFromCentin(parse_res.parsed_value, &hover_pull);
+                        break;
+                    case 0x20:
+                        (void)HmiDirectFromInteger(parse_res.parsed_value, &fast_torque);
+                        break;
+                    case 0x21:
+                        (void)HmiDirectFromInteger(parse_res.parsed_value, &slow_torque);
+                        break;
+                    case 0x12:
+                        if ((parse_res.parsed_value >= 0) && (parse_res.parsed_value <= 2000))
+                            Control_RequestGain(CONTROL_GAIN_KP, (float)parse_res.parsed_value / 100.0f);
+                        break;
+                    case 0x13:
+                        if ((parse_res.parsed_value >= 0) && (parse_res.parsed_value <= 2000))
+                            Control_RequestGain(CONTROL_GAIN_KI, (float)parse_res.parsed_value / 100.0f);
+                        break;
+                    case 0x14:
+                        if ((parse_res.parsed_value >= 0) && (parse_res.parsed_value <= 2000))
+                            Control_RequestGain(CONTROL_GAIN_PT, (float)parse_res.parsed_value / 100.0f);
+                        break;
+                    default:
+                        break;
+                }
+            }
+        }
+    }//			if( Key_Scan(KEY1_GPIO_PORT,KEY1_PIN) == KEY_ON  )
 
 //		if (hmi_send_flag == 1)
 
