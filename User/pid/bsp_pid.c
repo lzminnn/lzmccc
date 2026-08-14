@@ -22,7 +22,7 @@ _pid pid;
  * baseline while retaining the complete control-safety path outside this
  * module.  Set to 0 only after fixed-PID A/B data has been reviewed.
  */
-#define PID_DIAGNOSTIC_FIXED_BASELINE   (1U)
+#define PID_DIAGNOSTIC_FIXED_BASELINE   (0U)
 
 /*
  * Feedforward-removal diagnostic. Keep the same total PID-mode command
